@@ -1,4 +1,4 @@
-﻿using BirdMessenger.Infrastructure;
+using BirdMessenger.Infrastructure;
 using System;
 using System.Collections;
 using System.Collections.Generic;

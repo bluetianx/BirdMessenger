@@ -1,4 +1,4 @@
-﻿using BirdMessenger;
+using BirdMessenger;
 using BirdMessenger.Collections;
 using Microsoft.Extensions.DependencyInjection;
 
