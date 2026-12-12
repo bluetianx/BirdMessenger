@@ -198,6 +198,7 @@ public static class HttpClientExtension
             }
 
             var buffer = new byte[reqOption.UploadBufferSize];
+            bool declareLength = tusHeadResp.UploadLength < 0;
             while (!ct.IsCancellationRequested)
             {
                 if (totalSize == uploadedSize)
@@ -208,9 +209,10 @@ public static class HttpClientExtension
                 var bytesReadCount = await reqOption.Stream.ReadAsync(buffer, 0, buffer.Length, ct);
                 httpReqMsg = new HttpRequestMessage(new HttpMethod("PATCH"), reqOption.FileLocation);
                 httpReqMsg.Headers.Add(TusHeaders.TusResumable, reqOption.TusVersion.GetEnumDescription());
-                if (tusHeadResp.UploadLength < 0)
+                if (declareLength)
                 {
                     httpReqMsg.Headers.Add(TusHeaders.UploadLength, totalSize.ToString());
+                    declareLength = false;
                 }
 
                 httpReqMsg.Headers.Add(TusHeaders.UploadOffset, uploadedSize.ToString());
@@ -315,10 +317,10 @@ public static class HttpClientExtension
             throw new ArgumentNullException(nameof(reqOption.Stream));
         }
 
-        if (reqOption.UploadBufferSize <= 0)
+        if (reqOption.UploadBufferSize == 0 || reqOption.UploadBufferSize > int.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(reqOption.UploadBufferSize),
-                "UploadBufferSize equal or less than zero");
+                "UploadBufferSize must be a positive Int32.");
         }
 
         TusPatchResponse tusPatchResponse;
@@ -404,6 +406,7 @@ public static class HttpClientExtension
             }
 
             var buffer = new byte[reqOption.UploadBufferSize];
+            bool declareLength = tusHeadResp.UploadLength < 0;
             bool reachedEndOfStream = false;
             while (!ct.IsCancellationRequested)
             {
@@ -424,13 +427,10 @@ public static class HttpClientExtension
                 
                 httpReqMsg = new HttpRequestMessage(new HttpMethod("PATCH"), reqOption.FileLocation);
                 httpReqMsg.Headers.Add(TusHeaders.TusResumable, reqOption.TusVersion.GetEnumDescription());
-                if (tusHeadResp.UploadLength < 0)
+                if (declareLength && totalSize.HasValue)
                 {
-                    // Only set Upload-Length if we know the total size
-                    if (totalSize.HasValue)
-                    {
-                        httpReqMsg.Headers.Add(TusHeaders.UploadLength, totalSize.Value.ToString());
-                    }
+                    httpReqMsg.Headers.Add(TusHeaders.UploadLength, totalSize.Value.ToString());
+                    declareLength = false;
                 }
 
                 httpReqMsg.Headers.Add(TusHeaders.UploadOffset, uploadedSize.ToString());
@@ -471,7 +471,7 @@ public static class HttpClientExtension
             // For deferred length uploads (when size was unknown), send final PATCH to set Upload-Length
             // According to TUS spec: "the Client MUST set the Upload-Length header in the next PATCH request, once the length is known"
             // Reference: https://github.com/tus/tus-resumable-upload-protocol/blob/main/protocol.md
-            if (!totalSize.HasValue && reachedEndOfStream && tusHeadResp.UploadLength < 0)
+            if (!totalSize.HasValue && reachedEndOfStream && declareLength)
             {
                 response = await SendFinalDeferredLengthPatchAsync(httpClient, reqOption, uploadedSize, ct);
                 var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();

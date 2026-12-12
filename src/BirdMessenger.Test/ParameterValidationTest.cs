@@ -48,7 +48,7 @@ public class ParameterValidationTest
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(() =>
             httpClient.TusHeadAsync(new TusHeadRequestOption { FileLocation = null }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal(nameof(TusHeadRequestOption.FileLocation), exception.ParamName);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class ParameterValidationTest
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(() =>
             httpClient.TusPatchAsync(new TusPatchRequestOption { FileLocation = null }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal(nameof(TusPatchRequestOption.FileLocation), exception.ParamName);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class ParameterValidationTest
                 FileLocation = new Uri("http://localhost/files"),
                 Stream = null
             }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal(nameof(TusPatchRequestOption.Stream), exception.ParamName);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public class ParameterValidationTest
     }
 
     [Fact]
-    public async Task TusPatchAsync_ThrowsArgumentOutOfRangeException_WhenUploadBufferSizeIsNegative()
+    public async Task TusPatchAsync_ThrowsArgumentOutOfRangeException_WhenUploadBufferSizeExceedsInt32()
     {
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
@@ -105,7 +105,7 @@ public class ParameterValidationTest
             {
                 FileLocation = new Uri("http://localhost/files"),
                 Stream = new System.IO.MemoryStream(),
-                UploadBufferSize = unchecked((uint)(-1))
+                UploadBufferSize = uint.MaxValue
             }, default));
         Assert.Equal("UploadBufferSize", exception.ParamName);
     }
@@ -125,7 +125,7 @@ public class ParameterValidationTest
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(() =>
             httpClient.TusOptionAsync(new TusOptionRequestOption { Endpoint = null }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal(nameof(TusOptionRequestOption.Endpoint), exception.ParamName);
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public class ParameterValidationTest
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(() =>
             httpClient.TusDeleteAsync(new TusDeleteRequestOption { FileLocation = null }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal(nameof(TusDeleteRequestOption.FileLocation), exception.ParamName);
     }
 
     [Fact]

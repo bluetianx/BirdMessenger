@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -253,6 +255,12 @@ public class HttpClientExtensionTest
         Assert.True(isIncludedCustomHeader);
         Assert.True(isInvokeHeadMethod);
         
+        // An aborted streaming PATCH can still hold the test server's upload lock.
+        if (uploadOption == UploadType.Stream)
+        {
+            await WaitForUploadUnlockAsync(httpClient, resp.FileLocation);
+        }
+
         isIncludedCustomHeader = true;
         isInvokeHeadMethod = false;
         tusPatchRequestOption = new TusPatchRequestOption
@@ -311,6 +319,55 @@ public class HttpClientExtensionTest
         Assert.Equal(tusPatchResp.UploadedSize,fileStream.Length);
         Assert.True(isIncludedCustomHeader);
         Assert.True(isInvokeHeadMethod);
+    }
+
+    private static async Task WaitForUploadUnlockAsync(HttpClient httpClient, Uri location)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, location);
+            request.Headers.Add(TusHeaders.TusResumable, "1.0.0");
+            using var response = await httpClient.SendAsync(request, timeout.Token);
+            if (response.StatusCode != HttpStatusCode.Locked)
+            {
+                response.EnsureSuccessStatusCode();
+                return;
+            }
+            await Task.Delay(50, timeout.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChunkUpload_DeclaresPreviouslyUnknownLengthOnlyOnFirstPatch(bool deferLength)
+    {
+        using var client = new HttpClient();
+        var created = await client.TusCreateAsync(new TusCreateRequestOption
+        {
+            Endpoint = TusEndpoint,
+            IsUploadDeferLength = true
+        });
+        using var data = new MemoryStream(new byte[5]);
+        var lengths = new List<string>();
+        var result = await client.TusPatchAsync(new TusPatchRequestOption
+        {
+            FileLocation = created.FileLocation,
+            Stream = data,
+            UploadType = UploadType.Chunk,
+            UploadBufferSize = 2,
+            IsUploadDeferLength = deferLength,
+            OnPreSendRequestAsync = evt =>
+            {
+                var request = evt.HttpRequestMsg;
+                if (request.Method == HttpMethod.Patch)
+                    lengths.Add(request.Headers.TryGetValues(TusHeaders.UploadLength, out var value) ? value.Single() : null);
+                return Task.CompletedTask;
+            }
+        });
+        Assert.Equal(new[] { "5", null, null }, lengths);
+        Assert.Equal(data.Length, result.UploadedSize);
     }
 
     [Theory]
