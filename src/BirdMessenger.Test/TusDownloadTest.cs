@@ -243,6 +243,99 @@ public class TusDownloadTest
         Assert.Equal(0, file.Length);
     }
 
+    [Theory]
+    [InlineData(0, 6)]
+    [InlineData(-1, 6)]
+    [InlineData(6, 6)]
+    [InlineData(7, 6)]
+    public void CheckpointRequiresAPartialFile(long offset, long total)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TusDownloadCheckpoint(Url, offset, Tag, total));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("*")]
+    [InlineData("unquoted")]
+    [InlineData("W/\"v1\"")]
+    public void CheckpointRequiresAStrongValidator(string tag)
+    {
+        Assert.Throws<ArgumentException>(() => new TusDownloadCheckpoint(Url, 3, tag));
+    }
+
+    [Theory]
+    [InlineData("Range")]
+    [InlineData("If-Range")]
+    [InlineData("Accept-Encoding")]
+    public async Task PreSendHookCannotRemoveResumeGuards(string header)
+    {
+        using var file = new MemoryStream();
+        file.Write(Bytes("abc"));
+        var options = Options(file);
+        options.ResumeFrom = new TusDownloadCheckpoint(Url, 3, Tag, 6);
+        options.OnPreSendRequestAsync = e =>
+        {
+            e.HttpRequestMsg.Headers.Remove(header);
+            return Task.CompletedTask;
+        };
+        int requests = 0;
+        using var client = new HttpClient(new Stub(_ => { requests++; return Reply(206, "def", "bytes 3-5/6"); }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.TusDownloadAsync(options));
+        Assert.Equal(0, requests);
+        Assert.Equal(Bytes("abc"), file.ToArray());
+    }
+
+    [Fact]
+    public async Task RedirectedSuffixWithMatchingEtagDoesNotModifyThePrefix()
+    {
+        using var file = new MemoryStream();
+        file.Write(Bytes("abc"));
+        file.Position = 0;
+        var options = Options(file);
+        options.ResumeFrom = new TusDownloadCheckpoint(Url, 3, Tag, 6);
+        using var redirected = new HttpRequestMessage(HttpMethod.Get, new Uri(Url, "two"));
+        using var client = new HttpClient(new Stub(_ =>
+        {
+            var response = Reply(206, "def", "bytes 3-5/6");
+            response.RequestMessage = redirected;
+            return response;
+        }));
+
+        await Assert.ThrowsAsync<TusException>(() => client.TusDownloadAsync(options));
+        Assert.Equal(0, file.Position);
+        Assert.Equal(Bytes("abc"), file.ToArray());
+    }
+
+    [Fact]
+    public async Task FailedWriteKeepsOnlyTheLastSuccessfulCheckpoint()
+    {
+        using var file = new FailSecondWriteStream();
+        var options = Options(file);
+        var offsets = new List<long>();
+        int completed = 0;
+        var failures = new List<Exception>();
+        options.OnProgressAsync = e => { offsets.Add(e.Checkpoint?.Offset ?? -1); return Task.CompletedTask; };
+        options.OnCompletedAsync = _ => { completed++; return Task.CompletedTask; };
+        options.OnFailedAsync = e => { failures.Add(e.Exception); return Task.CompletedTask; };
+        using var client = new HttpClient(new Stub(_ => Reply(200, "abcdef")));
+
+        var error = await Assert.ThrowsAsync<IOException>(() => client.TusDownloadAsync(options));
+        Assert.Same(error, Assert.Single(failures));
+        Assert.Equal(0, completed);
+        Assert.Equal(new[] { 3L }, offsets);
+        Assert.Equal(Bytes("abc"), file.ToArray());
+        Assert.True(file.CanWrite);
+    }
+
+    private sealed class FailSecondWriteStream : MemoryStream
+    {
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            if (Length > 0) throw new IOException("Simulated full disk");
+            return base.WriteAsync(buffer, offset, count, ct);
+        }
+    }
+
     private sealed class Stub : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _reply;

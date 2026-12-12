@@ -32,5 +32,6 @@ packages
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/publish-nuget.yml
+!/.github/workflows/test.yml
 openspec
 .opencode

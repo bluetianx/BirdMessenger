@@ -1,10 +1,10 @@
 # Documentation
 
-For HTTP downloads, install `BirdMessenger` version `4.1.0-beta` and jump to [TusDownloadAsync](#tusdownloadasync). For the upload-only stable release, use `4.0.0`.
+This guide covers BirdMessenger `4.1.0`. For resumable HTTP downloads, see [TusDownloadAsync](#tusdownloadasync).
 
 ## Source debugging
 
-Enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. For `4.1.0-beta`, the debugger retrieves source files from GitHub. Starting with the next release, each portable PDB in the separate `.snupkg` embeds the source. The main `.nupkg` provides XML documentation for IntelliSense. See [debugging the library](nuget.md#debug-the-library).
+Enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. In `4.1.0`, each portable PDB in the separate `.snupkg` embeds the source. The main `.nupkg` provides XML documentation for IntelliSense. See [debugging the library](nuget.md#debug-the-library).
 
 ## Getting started
 
@@ -255,6 +255,10 @@ resume upload file
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
+To resume, supply the complete seekable file. The client seeks to the server's `Upload-Offset`. A mismatch between the file length and the declared upload length, or an unexpected offset in a PATCH acknowledgement, stops the transfer and invokes `OnFailedAsync` when registered.
+
+For deferred uploads, an empty file or a resume at the end of the file may still require an empty PATCH to declare the length. Handle success in `OnCompletedAsync`. A failed transfer can return partial progress. Use `TusHeadAsync` to check the confirmed offset before retrying.
+
 
 
 ##### Type Parameters
@@ -367,7 +371,7 @@ Task<TusDeleteResponse> TusDeleteAsync(TusDeleteRequestOption reqOption, Cancell
 
 #### TusDownloadAsync
 
-Starting with 4.1.0-beta, use the `HttpClient` extension or the concrete `TusClient` class to download a file. The existing `ITusClient` interface remains unchanged. Supply a URL that supports HTTP GET, which may differ from the tus upload URL.
+Use the `HttpClient` extension or the concrete `TusClient` class to download a file. The existing `ITusClient` interface remains unchanged. Supply a URL that supports HTTP GET, which may differ from the tus upload URL.
 
 ```csharp
 Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,

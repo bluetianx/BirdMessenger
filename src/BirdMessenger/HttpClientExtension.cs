@@ -167,6 +167,25 @@ public static class HttpClientExtension
         return tusResp;
     }
 
+    private static void ValidateUploadSourceLength(TusHeadResponse head, long? sourceLength)
+    {
+        if (sourceLength.HasValue && (head.UploadOffset > sourceLength.Value ||
+            (head.UploadLength >= 0 && head.UploadLength != sourceLength.Value)))
+        {
+            throw new TusException("The input length is incompatible with the remote upload.",
+                head.OriginHttpRequestMessage, head.OriginResponseMessage);
+        }
+    }
+
+    private static long ConfirmPatchOffset(HttpRequestMessage request, HttpResponseMessage response, long expected)
+    {
+        var value = response.GetValueOfHeaderWithoutException(TusHeaders.UploadOffset);
+        if (!long.TryParse(value, out var offset) || offset != expected)
+            throw new TusException($"Expected Upload-Offset {expected} after PATCH.", request, response);
+
+        return offset;
+    }
+
     private static async Task<TusPatchResponse> TusPatchWithChunkAsync(HttpClient httpClient,TusPatchRequestOption reqOption, CancellationToken ct = default)
     {
         long totalSize = reqOption.Stream.Length;
@@ -188,6 +207,7 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
+            ValidateUploadSourceLength(tusHeadResp, totalSize);
             if (uploadedSize != reqOption.Stream.Position)
             {
                 reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
@@ -203,6 +223,9 @@ public static class HttpClientExtension
                 }
 
                 var bytesReadCount = await reqOption.Stream.ReadAsync(buffer, 0, buffer.Length, ct);
+                if (bytesReadCount == 0)
+                    throw new EndOfStreamException("The upload source ended before its declared length.");
+
                 httpReqMsg = new HttpRequestMessage(new HttpMethod("PATCH"), reqOption.FileLocation);
                 httpReqMsg.Headers.Add(TusHeaders.TusResumable, reqOption.TusVersion.GetEnumDescription());
                 if (declareLength)
@@ -232,7 +255,7 @@ public static class HttpClientExtension
                 }
 
                 var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
-                uploadedSize = long.Parse(response.GetValueOfHeader(TusHeaders.UploadOffset));
+                uploadedSize = ConfirmPatchOffset(httpReqMsg, response, checked(uploadedSize + bytesReadCount));
 
                 tusPatchResponse.TusResumableVersion = tusVersion;
 
@@ -401,6 +424,7 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
+            ValidateUploadSourceLength(tusHeadResp, totalSize);
             if (reqOption.Stream.CanSeek && uploadedSize != reqOption.Stream.Position)
             {
                 reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
@@ -419,9 +443,11 @@ public static class HttpClientExtension
 
                 var bytesReadCount = await reqOption.Stream.ReadAsync(buffer, 0, buffer.Length, ct);
                 
-                // For streams without known length, check for end of stream
-                if (bytesReadCount <= 0)
+                if (bytesReadCount == 0)
                 {
+                    if (totalSize.HasValue || uploadedSize < tusHeadResp.UploadLength)
+                        throw new EndOfStreamException("The upload source ended before its declared length.");
+
                     reachedEndOfStream = true;
                     break;
                 }
@@ -455,7 +481,7 @@ public static class HttpClientExtension
                 }
 
                 var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
-                uploadedSize = long.Parse(response.GetValueOfHeader(TusHeaders.UploadOffset));
+                uploadedSize = ConfirmPatchOffset(httpReqMsg, response, checked(uploadedSize + bytesReadCount));
 
                 tusPatchResponse.TusResumableVersion = tusVersion;
 
@@ -554,6 +580,7 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
+            ValidateUploadSourceLength(tusHeadResp, totalSize);
 
             if (reqOption.Stream.CanSeek && uploadedSize != reqOption.Stream.Position)
             {
@@ -597,26 +624,23 @@ public static class HttpClientExtension
             }
 
             var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
-            var serverUploadedSize = long.Parse(response.GetValueOfHeader(TusHeaders.UploadOffset));
+            uploadedSize = ConfirmPatchOffset(httpReqMsg, response, uploadProgressEvent.UploadedSize);
 
             tusPatchResponse.TusResumableVersion = tusVersion;
 
             async Task OnUploadProgress(long offset)
             {
-                uploadProgressEvent.UploadedSize = offset;
+                uploadProgressEvent.UploadedSize = checked(tusHeadResp.UploadOffset + offset);
                 if (reqOption.OnProgressAsync is not null)
                 {
                     await reqOption.OnProgressAsync(uploadProgressEvent);
                 }
             }
 
-            // The server responded with 204 No Content, indicating successful upload.
-            // The Upload-Offset header contains the total bytes received by the server.
-            uploadedSize = serverUploadedSize;
-            
-            // For deferred length uploads (when size was unknown), send final PATCH to set Upload-Length
-            // According to TUS spec: "the Client MUST set the Upload-Length header in the next PATCH request, once the length is known"
-            // Reference: https://github.com/tus/tus-resumable-upload-protocol/blob/main/protocol.md
+            if (uploadedSize < tusHeadResp.UploadLength)
+                throw new EndOfStreamException("The upload source ended before its declared length.");
+
+            // Only an upload whose length is still unknown needs a final PATCH.
             if (!totalSize.HasValue && tusHeadResp.UploadLength < 0)
             {
                 response = await SendFinalDeferredLengthPatchAsync(httpClient, reqOption, uploadedSize, ct);
@@ -698,6 +722,8 @@ public static class HttpClientExtension
             throw new TusException($"patch response statusCode is {response.StatusCode.ToString()}",httpReqMsg,response);
         }
 
+        // The final PATCH declares the length without advancing the offset.
+        ConfirmPatchOffset(httpReqMsg, response, uploadedSize);
         return response;
     }
 
@@ -724,6 +750,7 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
+            ValidateUploadSourceLength(tusHeadResp, totalSize);
 
             if (uploadedSize != reqOption.Stream.Position)
             {
@@ -763,7 +790,7 @@ public static class HttpClientExtension
             }
 
             var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
-            uploadedSize = long.Parse(response.GetValueOfHeader(TusHeaders.UploadOffset));
+            uploadedSize = ConfirmPatchOffset(httpReqMsg, response, totalSize);
 
             tusPatchResponse.TusResumableVersion = tusVersion;
 

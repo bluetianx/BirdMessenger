@@ -25,8 +25,7 @@ public class TusPatchTest
     public async Task TusExcepitonTest()
     {
         using var httpClient = new HttpClient();
-        var fileInfo = new FileInfo(@"TestFile/test1");
-        var fileStream = new FileStream(fileInfo.FullName,FileMode.Open,FileAccess.Read);
+        using var fileStream = new MemoryStream(new byte[] { 1 });
         
         Exception ex = null;        
 

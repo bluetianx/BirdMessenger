@@ -1,12 +1,12 @@
 # BirdMessenger 使用文档
 
-需要 HTTP 下载或断点续传时，安装 `4.1.0-beta` 并查看 [TusDownloadAsync](#tusdownloadasync)。只需上传功能时可以继续使用稳定版 `4.0.0`。
+本文档适用于 BirdMessenger `4.1.0`。HTTP 下载和断点续传的用法见 [TusDownloadAsync](#tusdownloadasync)。
 
 ### 调试 BirdMessenger 源码
 
 在调试器中添加 NuGet 符号服务器 `https://symbols.nuget.org/download/symbols` 并启用 Source Link。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。
 
-`4.1.0-beta` 通过 Source Link 从 GitHub 获取源码。从下一个版本开始，主包 `.nupkg` 随 DLL 提供 IntelliSense 使用的 XML 文档，独立符号包 `.snupkg` 中的 PDB 嵌入源码。需要离线调试时，提前下载对应版本的符号包，按 ZIP 格式解压并将调试器的符号路径指向与实际加载的 DLL 匹配的 `lib/<目标框架>` 目录。详见[调试说明](nuget.md#debug-the-library)。
+`4.1.0` 主包 `.nupkg` 随 DLL 提供 IntelliSense 使用的 XML 文档，独立符号包 `.snupkg` 中的 PDB 嵌入源码。需要离线调试时，提前下载对应版本的符号包，按 ZIP 格式解压并将调试器的符号路径指向与实际加载的 DLL 匹配的 `lib/<目标框架>` 目录。详见[调试说明](nuget.md#debug-the-library)。
 
 ### 简单使用
 
@@ -234,6 +234,10 @@ Task<TusHeadResponse> TusHeadAsync(TusHeadRequestOption reqOption, CancellationT
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
+续传时请传入可定位的完整文件流。客户端会按服务端的 `Upload-Offset` 定位。如果本地长度和服务端已声明的总长度不一致，或服务端确认的偏移量与发送的字节数不符，客户端会停止上传并通过 `OnFailedAsync` 报告错误。
+
+延迟声明长度时，即使文件为空或续传时已经没有剩余数据，客户端也会按需发送一次空的 PATCH 来确认总长度。请在 `OnCompletedAsync` 中处理上传成功。传输失败后方法仍可能返回部分进度，重试前可通过 `TusHeadAsync` 查询已确认的偏移量。
+
 ##### 参数
 
 ###### TusPatchRequestOption
@@ -322,7 +326,7 @@ Task<TusDeleteResponse> TusDeleteAsync(TusDeleteRequestOption reqOption, Cancell
 
 #### TusDownloadAsync
 
-从 4.1.0-beta 起，客户端支持通过 HTTP GET 下载文件。服务端需要提供下载地址，部分服务端会将它与 tus 上传地址分开。
+客户端支持通过 HTTP GET 下载文件。服务端需要提供下载地址，部分服务端会将它与 tus 上传地址分开。
 
 ```csharp
 Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,

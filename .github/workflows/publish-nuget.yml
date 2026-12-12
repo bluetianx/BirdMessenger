@@ -27,6 +27,7 @@ jobs:
         with:
           dotnet-version: |
             6.0.x
+            8.0.x
             10.0.x
       - name: Check tag and prerelease status
         id: version
@@ -46,7 +47,7 @@ jobs:
             suffix='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)'
             pattern="^v$number[.]$number[.]$number(-$suffix([.]$suffix)*)?$"
             if [[ ! "$RELEASE_TAG" =~ $pattern ]]; then
-              echo "::error::Expected a version tag such as v4.1.0 or v4.1.0-beta.2"
+              echo "::error::Expected a version tag such as v4.1.0"
               exit 1
             fi
             version="${RELEASE_TAG#v}"

@@ -8,7 +8,7 @@
 
 BirdMessenger is a .NET client for resumable tus uploads and HTTP downloads.
 
-BirdMessenger 中文名为青鸟，相传为西王母的信使。它支持基于 tus 协议的断点上传，4.1 预览版新增了 HTTP 下载和断点续传。
+BirdMessenger 中文名为青鸟，相传为西王母的信使。它支持基于 tus 协议的断点上传，4.1.0 新增 HTTP 下载和断点续传。
 
 [English guide](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_eng.md) · [中文文档](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_zh.md) · [Wiki](https://github.com/bluetianx/BirdMessenger/wiki)
 
@@ -22,27 +22,23 @@ BirdMessenger 中文名为青鸟，相传为西王母的信使。它支持基于
 * OPTIONS
 * DELETE
 
-### HTTP downloads (4.1.0-beta)
+### HTTP downloads (4.1.0)
 
 Download files with progress and cancellation. Resume an interrupted download using a saved checkpoint when the server supports byte ranges and strong ETags.
 
 ## Install
 
-### Stable (4.0.0)
+This branch targets **4.1.0**. Check [NuGet](https://www.nuget.org/packages/BirdMessenger) for published versions. The commands below install the latest stable package.
 
-Package manager
+```shell
+dotnet add package BirdMessenger
+```
 
-``Install-Package BirdMessenger -Version 4.0.0``
+Or use the Package Manager Console.
 
-.NET CLI
-
-``dotnet add package BirdMessenger --version 4.0.0``
-
-### Beta (4.1.0-beta)
-
-``dotnet add package BirdMessenger --version 4.1.0-beta``
-
-You can also download the package from the [GitHub pre-release](https://github.com/bluetianx/BirdMessenger/releases/tag/v4.1.0-beta) and use the folder containing the `.nupkg` as a local NuGet source.
+```powershell
+Install-Package BirdMessenger
+```
 
 ## Getting Started
 
@@ -67,7 +63,7 @@ static async Task DownloadAsync(HttpClient http, Uri url, string path, Cancellat
 
 In `OnProgressAsync`, save the latest non-null `Checkpoint` alongside the matching partial file. To resume, reopen that file with `FileMode.Open` and pass the checkpoint as `ResumeFrom`. The client checks the response before appending. If the server ignores the range or the file has changed, the request fails and the existing prefix stays intact.
 
-See the [cancel and resume demo](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/samples/demo/Program.cs) and the download guide in [English](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/docs/doc_eng.md#tusdownloadasync) or [中文](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/docs/doc_zh.md#tusdownloadasync).
+See the [cancel and resume demo](samples/demo/Program.cs) and the download guide in [English](docs/doc_eng.md#tusdownloadasync) or [中文](docs/doc_zh.md#tusdownloadasync).
 
 ### Upload a file
 
@@ -217,7 +213,7 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
 
 Development is done on `master`. See [debugging the library](docs/nuget.md#debug-the-library) and the [release checklist](docs/publishing.md).
 
-The next release after `4.1.0-beta` ships XML documentation for IntelliSense with the DLLs. The separate symbol package includes portable PDBs with embedded source and Source Link. For `4.1.0-beta`, use the NuGet symbol server and Source Link to fetch the source from GitHub.
+Version 4.1.0 includes IntelliSense XML with the DLLs. The separate symbol package provides portable PDBs with embedded source and Source Link.
 
 ## Support and Sponsorship
 

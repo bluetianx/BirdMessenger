@@ -73,6 +73,14 @@ public class HttpClientExtensionTest
 
     #region TestPatch
 
+    private static byte[] CreateUploadData()
+    {
+        // Keep a partial final chunk even with a 1 MiB buffer.
+        var bytes = new byte[2 * 1024 * 1024 + 37];
+        new Random(42).NextBytes(bytes);
+        return bytes;
+    }
+
     [Theory]
     [InlineData(UploadType.Stream,1*1024)]
     [InlineData(UploadType.Stream,1*1024*1024)]
@@ -82,10 +90,9 @@ public class HttpClientExtensionTest
     public async Task TestPatchAsync(UploadType uploadOption,uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        var fileInfo = new FileInfo(@"TestFile/test1");
-        var fileStream = new FileStream(fileInfo.FullName,FileMode.Open,FileAccess.Read);
+        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
         MetadataCollection metadata = new MetadataCollection();
-        metadata["filename"] = fileInfo.Name;
+        metadata["filename"] = "upload.bin";
         TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
         {
             Endpoint = TusEndpoint,
@@ -165,160 +172,67 @@ public class HttpClientExtensionTest
     [InlineData(UploadType.Stream,1*1024*1024)]
     [InlineData(UploadType.Chunk,1*1024)]
     [InlineData(UploadType.Chunk,1*1024*1024)]
-    public async Task TestResumeUploadAsync(UploadType uploadOption,uint bufferSize)
+    public async Task TestResumeUploadAsync(UploadType uploadOption, uint bufferSize)
     {
-        using var httpClient = new HttpClient();
-        var fileInfo = new FileInfo(@"TestFile/test1");
-        var fileStream = new FileStream(fileInfo.FullName,FileMode.Open,FileAccess.Read);
-        MetadataCollection metadata = new MetadataCollection();
-        metadata["filename"] = fileInfo.Name;
-        TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
+        using var client = new HttpClient();
+        var bytes = CreateUploadData();
+        var created = await client.TusCreateAsync(new TusCreateRequestOption
         {
             Endpoint = TusEndpoint,
-            Metadata = metadata,
-            UploadLength = fileStream.Length
-        };
-        var resp = await httpClient.TusCreateAsync(tusCreateRequestOption, CancellationToken.None);
-        
-        bool isInvokeOnProgressAsync = false;
-        bool isInvokeOnCompletedAsync = false;
-        bool isInokeOnFailedAsync = false;
-        long uploadedSize = 0;
-        bool isIncludedCustomHeader = true;
-        string customHeader = "customHeader";
-        string customHeaderValue = "customHeaderValue";
-        bool isInvokeHeadMethod = false;
+            UploadLength = bytes.Length
+        });
 
-        TusPatchRequestOption tusPatchRequestOption = new TusPatchRequestOption
+        using var source = new MemoryStream(bytes, writable: false);
+        long progress = 0;
+        int completions = 0, failures = 0, heads = 0;
+        bool headerMissing = false;
+        var options = new TusPatchRequestOption
         {
-            FileLocation = resp.FileLocation,
-            Stream = fileStream,
+            FileLocation = created.FileLocation,
+            Stream = source,
             UploadType = uploadOption,
             UploadBufferSize = bufferSize,
-            OnPreSendRequestAsync = x =>
+            OnPreSendRequestAsync = evt =>
             {
-                x.HttpRequestMsg.Headers.TryGetValues(customHeader, out var values);
-                if (values != null && values.Contains(customHeaderValue))
-                {
-                }
-                else
-                {
-                    isIncludedCustomHeader = false;
-                }
-
-                if (!isInvokeHeadMethod)
-                {
-                    isInvokeHeadMethod = x.HttpRequestMsg.Method == HttpMethod.Head;
-                }
+                var request = evt.HttpRequestMsg;
+                if (request.Method == HttpMethod.Head) heads++;
+                if (!request.Headers.TryGetValues("X-Upload-Test", out var values) || !values.Contains("resume"))
+                    headerMissing = true;
                 return Task.CompletedTask;
             },
-            OnProgressAsync = x =>
+            OnProgressAsync = evt =>
             {
-                isInvokeOnProgressAsync = true;
-                uploadedSize = x.UploadedSize;
-                var uploadedProgress = 0;
-                if (x.TotalSize.HasValue)
-                {
-                    uploadedProgress = (int)Math.Floor(100 * (double)x.UploadedSize / x.TotalSize.Value);
-                }
-                //_testOutputHelper.WriteLine($"OnProgressAsync-TotalSize:{x.TotalSize}-UploadedSize:{x.UploadedSize}-uploadedProgress:{uploadedProgress}");
-                if (uploadedProgress > 50)
-                {
-                    throw new Exception("test Error");
-                }
+                progress = evt.UploadedSize;
+                if (progress > bytes.Length / 2)
+                    throw new IOException("Interrupted upload");
                 return Task.CompletedTask;
             },
-            OnCompletedAsync = x =>
-            {
-                isInvokeOnCompletedAsync = true;
-                var reqOption = x.TusRequestOption as TusPatchRequestOption;
-                //_testOutputHelper.WriteLine($"File:{reqOption.FileLocation} Completed ");
-                return Task.CompletedTask;
-            },
-            OnFailedAsync = x =>
-            {
-                _testOutputHelper.WriteLine($"error： {x.Exception.Message}");
-                isInokeOnFailedAsync = true;
-                return Task.CompletedTask;
-            }
+            OnCompletedAsync = _ => { completions++; return Task.CompletedTask; },
+            OnFailedAsync = _ => { failures++; return Task.CompletedTask; }
         };
-        tusPatchRequestOption.HttpHeaders[customHeader] = customHeaderValue;
+        options.HttpHeaders["X-Upload-Test"] = "resume";
 
+        var interrupted = await client.TusPatchAsync(options);
+        Assert.InRange(progress, 1L, bytes.LongLength - 1);
+        Assert.Equal(progress, interrupted.UploadedSize);
+        Assert.Equal(1, heads);
+        Assert.Equal(1, failures);
+        Assert.Equal(0, completions);
 
-        var tusPatchResp = await httpClient.TusPatchAsync(tusPatchRequestOption, CancellationToken.None);
-        
-        Assert.True(tusPatchResp.UploadedSize <= fileStream.Length);
-        Assert.Equal(tusPatchResp.UploadedSize,tusPatchResp.UploadedSize);
-        Assert.True(isInvokeOnProgressAsync);
-        Assert.False(isInvokeOnCompletedAsync);
-        Assert.True(isInokeOnFailedAsync);
-        Assert.True(isIncludedCustomHeader);
-        Assert.True(isInvokeHeadMethod);
-        
-        // An aborted streaming PATCH can still hold the test server's upload lock.
+        // A streaming PATCH may report progress before the server has persisted the bytes.
         if (uploadOption == UploadType.Stream)
-        {
-            await WaitForUploadUnlockAsync(httpClient, resp.FileLocation);
-        }
+            await WaitForUploadUnlockAsync(client, created.FileLocation);
 
-        isIncludedCustomHeader = true;
-        isInvokeHeadMethod = false;
-        tusPatchRequestOption = new TusPatchRequestOption
-        {
-            FileLocation = resp.FileLocation,
-            Stream = fileStream,
-            OnPreSendRequestAsync = x =>
-            {
-                x.HttpRequestMsg.Headers.TryGetValues(customHeader, out var values);
-                if (values != null && values.Contains(customHeaderValue))
-                {
-                }
-                else
-                {
-                    isIncludedCustomHeader = false;
-                }
-
-                if (!isInvokeHeadMethod)
-                {
-                    isInvokeHeadMethod = x.HttpRequestMsg.Method == HttpMethod.Head;
-                }
-                return Task.CompletedTask;
-            },
-            OnProgressAsync = x =>
-            {
-                isInvokeOnProgressAsync = true;
-                uploadedSize = x.UploadedSize;
-                var uploadedProgress = 0;
-                if (x.TotalSize.HasValue)
-                {
-                    uploadedProgress = (int)Math.Floor(100 * (double)x.UploadedSize / x.TotalSize.Value);
-                }
-                _testOutputHelper.WriteLine($"OnProgressAsync-TotalSize:{x.TotalSize}-UploadedSize:{x.UploadedSize}-uploadedProgress:{uploadedProgress}");
-                
-                return Task.CompletedTask;
-            },
-            
-            OnCompletedAsync = x =>
-            {
-                isInvokeOnCompletedAsync = true;
-                var reqOption = x.TusRequestOption as TusPatchRequestOption;
-                _testOutputHelper.WriteLine($"File:{reqOption.FileLocation} Completed ");
-                return Task.CompletedTask;
-            },
-            OnFailedAsync = x =>
-            {
-                _testOutputHelper.WriteLine($"error： {x.Exception.Message}");
-                return Task.CompletedTask;
-            }
-        };
-        tusPatchRequestOption.HttpHeaders[customHeader] = customHeaderValue;
-
-        tusPatchResp = await httpClient.TusPatchAsync(tusPatchRequestOption, CancellationToken.None);
-        
-        Assert.True(isInvokeOnCompletedAsync);
-        Assert.Equal(tusPatchResp.UploadedSize,fileStream.Length);
-        Assert.True(isIncludedCustomHeader);
-        Assert.True(isInvokeHeadMethod);
+        source.Position = 0;
+        options.OnProgressAsync = null;
+        var resumed = await client.TusPatchAsync(options);
+        Assert.Equal(2, heads);
+        Assert.False(headerMissing);
+        Assert.Equal(1, failures);
+        Assert.Equal(1, completions);
+        Assert.Equal(bytes.Length, resumed.UploadedSize);
+        var downloaded = await client.GetByteArrayAsync(created.FileLocation);
+        Assert.True(bytes.SequenceEqual(downloaded), "The resumed file differs from the original.");
     }
 
     private static async Task WaitForUploadUnlockAsync(HttpClient httpClient, Uri location)
@@ -467,10 +381,9 @@ public class HttpClientExtensionTest
     public async Task TestPatchAsyncWithDeferLength_Chunk(UploadType uploadOption, uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        var fileInfo = new FileInfo(@"TestFile/test1");
-        var fileStream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read);
+        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
         MetadataCollection metadata = new MetadataCollection();
-        metadata["filename"] = fileInfo.Name;
+        metadata["filename"] = "upload.bin";
 
         // Create with deferred length (UploadLength=0, IsUploadDeferLength=true)
         TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
@@ -535,10 +448,9 @@ public class HttpClientExtensionTest
     public async Task TestPatchAsyncWithDeferLength_Stream(UploadType uploadOption, uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        var fileInfo = new FileInfo(@"TestFile/test1");
-        var fileStream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read);
+        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
         MetadataCollection metadata = new MetadataCollection();
-        metadata["filename"] = fileInfo.Name;
+        metadata["filename"] = "upload.bin";
 
         // Create with deferred length (UploadLength=0, IsUploadDeferLength=true)
         TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
@@ -610,6 +522,6 @@ public class HttpClientExtensionTest
         var resp = await httpClient.TusOptionAsync(tusOptionRequestOption, CancellationToken.None);
         
         Assert.Equal(TusVersion.V1_0_0, resp.TusResumableVersion);
-        Assert.True(resp.TusVersions.Contains("1.0.0"));
+        Assert.Contains("1.0.0", resp.TusVersions);
     }
 }
