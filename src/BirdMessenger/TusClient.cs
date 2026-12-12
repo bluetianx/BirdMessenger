@@ -91,17 +91,13 @@ namespace BirdMessenger
         }
 
         /// <summary>
-        /// download file
+        /// Download a file or resume from a saved checkpoint. Dispose the returned response.
         /// </summary>
         /// <param name="reqOption"></param>
         /// <param name="ct"></param>
         /// <returns></returns>
-        public async Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
+        public Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
             CancellationToken ct = default)
-        {
-            var resp = await _httpClient.TusDownloadAsync(reqOption, ct);
-
-            return resp;
-        }
+            => _httpClient.TusDownloadAsync(reqOption, ct);
     }
 }

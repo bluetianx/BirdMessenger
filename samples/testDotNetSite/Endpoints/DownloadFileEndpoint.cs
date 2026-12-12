@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Net.Http.Headers;
 using tusdotnet.Interfaces;
 using tusdotnet.Models;
 
@@ -8,77 +9,39 @@ public static class DownloadFileEndpoint
 {
     public static async Task HandleRoute(HttpContext context)
     {
+        var ct = context.RequestAborted;
         var config = context.RequestServices.GetRequiredService<DefaultTusConfiguration>();
-
-        if (config.Store is not ITusReadableStore store)
+        var id = context.Request.RouteValues["fileId"] as string;
+        // This demo uses TusDiskStore's default GUID identifiers.
+        if (config.Store is not ITusReadableStore store || !Guid.TryParseExact(id, "N", out _))
         {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
-        var fileId = (string?)context.Request.RouteValues["fileId"];
-        var file = await store.GetFileAsync(fileId, context.RequestAborted);
-
+        var file = await store.GetFileAsync(id!, ct);
         if (file == null)
         {
-            context.Response.StatusCode = 404;
-            await context.Response.WriteAsync($"File with id {fileId} was not found.", context.RequestAborted);
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        var length = await config.Store.GetUploadLengthAsync(file.Id, ct);
+        if (!length.HasValue || length != await config.Store.GetUploadOffsetAsync(file.Id, ct))
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
             return;
         }
 
-        var fileStream = await file.GetContentAsync(context.RequestAborted);
-        var metadata = await file.GetMetadataAsync(context.RequestAborted);
-
-        context.Response.ContentType = GetContentTypeOrDefault(metadata);
-
-        if (metadata.TryGetValue("name", out var nameMeta))
-        {
-            context.Response.Headers.Add("Content-Disposition",
-                new[] { $"attachment; filename=\"{nameMeta.GetString(Encoding.UTF8)}\"" });
-        }
-
-        var rangeHeader = context.Request.Headers.Range;
-        if (!string.IsNullOrEmpty(rangeHeader) && fileStream.Length > 0)
-        {
-            var range = rangeHeader.ToString();
-            if (range.StartsWith("bytes="))
-            {
-                var rangeSpec = range.Substring("bytes=".Length);
-                var parts = rangeSpec.Split('-');
-                if (long.TryParse(parts[0], out var from))
-                {
-                    var to = fileStream.Length - 1;
-                    if (parts.Length > 1 && !string.IsNullOrEmpty(parts[1]))
-                    {
-                        long.TryParse(parts[1], out to);
-                    }
-
-                    var length = to - from + 1;
-                    context.Response.StatusCode = 206;
-                    context.Response.Headers.Add("Content-Range", $"bytes {from}-{to}/{fileStream.Length}");
-                    context.Response.ContentLength = length;
-
-                    fileStream.Seek(from, SeekOrigin.Begin);
-                    await fileStream.CopyToAsync(context.Response.Body, 81920, context.RequestAborted);
-                    fileStream.Dispose();
-                    return;
-                }
-            }
-        }
-
-        context.Response.ContentLength = fileStream.Length;
-        using (fileStream)
-        {
-            await fileStream.CopyToAsync(context.Response.Body, 81920, context.RequestAborted);
-        }
-    }
-
-    private static string GetContentTypeOrDefault(Dictionary<string, Metadata> metadata)
-    {
-        if (metadata.TryGetValue("contentType", out var contentType))
-        {
-            return contentType.GetString(Encoding.UTF8);
-        }
-
-        return "application/octet-stream";
+        // A completed file is immutable and its ID is never reused in this demo.
+        // Mutable stores must supply their own strong, version-specific validator.
+        var tag = new EntityTagHeaderValue($"\"{file.Id}\"");
+        var metadata = await file.GetMetadataAsync(ct);
+        var type = metadata.TryGetValue("contentType", out var content)
+            ? content.GetString(Encoding.UTF8) : "application/octet-stream";
+        var name = metadata.TryGetValue("filename", out var filename) ||
+                   metadata.TryGetValue("name", out filename) ? filename.GetString(Encoding.UTF8) : null;
+        var stream = await file.GetContentAsync(ct);
+        await Results.Stream(stream, type, name, entityTag: tag, enableRangeProcessing: true)
+            .ExecuteAsync(context);
     }
 }

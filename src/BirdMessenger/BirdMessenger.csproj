@@ -4,10 +4,11 @@
         <PackageId>BirdMessenger</PackageId>
         <Version>4.1.0-beta</Version>
         <Authors>BruceTian</Authors>
-        <PackageTags>tus;resumable file uploads</PackageTags>
+        <PackageTags>tus;resumable file uploads;resumable downloads</PackageTags>
         <PackageProjectUrl>https://github.com/bluetianx/BirdMessenger</PackageProjectUrl>
         <RepositoryUrl>https://github.com/bluetianx/BirdMessenger</RepositoryUrl>
-        <Description>DotNET client implementation of the Tus protocol for resumable file uploads</Description>
+        <Description>.NET client for resumable tus uploads and HTTP downloads.</Description>
+        <PackageReleaseNotes>Adds TusDownloadAsync on HttpClient and TusClient. Resume a partial download with a saved checkpoint when the server supports byte ranges and strong ETags.</PackageReleaseNotes>
         <PackageIcon>logo.png</PackageIcon>
         <PackageIconUrl>https://github.com/bluetianx/BirdMessenger/blob/master/docs/img/logo.png</PackageIconUrl>
         <PackageReadmeFile>README.md</PackageReadmeFile>

@@ -161,7 +161,7 @@ public class ParameterValidationTest
         using var httpClient = new HttpClient();
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(() =>
             httpClient.TusDownloadAsync(new TusDownloadRequestOption { FileLocation = null }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal("FileLocation", exception.ParamName);
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class ParameterValidationTest
                 FileLocation = new Uri("http://localhost/files"),
                 OutputStream = null
             }, default));
-        Assert.Equal("reqOption", exception.ParamName);
+        Assert.Equal("OutputStream", exception.ParamName);
     }
 
     [Fact]

@@ -1,54 +1,256 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using BirdMessenger.Events;
 using BirdMessenger.Infrastructure;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BirdMessenger.Test;
 
 public class TusDownloadTest
 {
-    private readonly ITestOutputHelper _testOutputHelper;
-    public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
+    private static readonly Uri Url = new Uri("https://example.invalid/files/one");
+    private const string Tag = "\"v1\"";
+    private static byte[] Bytes(string text) => Encoding.ASCII.GetBytes(text);
 
-    public TusDownloadTest(ITestOutputHelper testOutputHelper)
+    private static HttpResponseMessage Reply(int code, string data, string range = null, string tag = Tag)
     {
-        _testOutputHelper = testOutputHelper;
+        var msg = new HttpResponseMessage((HttpStatusCode)code) { Content = new ByteArrayContent(Bytes(data)) };
+        if (range != null) msg.Content.Headers.TryAddWithoutValidation("Content-Range", range);
+        if (tag != null) msg.Headers.ETag = System.Net.Http.Headers.EntityTagHeaderValue.Parse(tag);
+        return msg;
+    }
+
+    private static TusDownloadRequestOption Options(Stream output) => new()
+    {
+        FileLocation = Url, OutputStream = output, DownloadBufferSize = 3
+    };
+
+    [Fact]
+    public async Task CancelThenReopenAtPositionZeroAndResumeWithSavedValidator()
+    {
+        using var cts = new CancellationTokenSource();
+        using var file = new MemoryStream();
+        var first = Options(file);
+        TusDownloadCheckpoint saved = null;
+        int terminal = 0;
+        first.OnProgressAsync = e => { saved = e.Checkpoint; cts.Cancel(); return Task.CompletedTask; };
+        first.OnCompletedAsync = e => { terminal++; return Task.CompletedTask; };
+        first.OnFailedAsync = e => { terminal++; return Task.CompletedTask; };
+        using var client = new HttpClient(new Stub(r =>
+        {
+            Assert.Null(r.Headers.Range);
+            return Reply(200, "abcdef");
+        }));
+        var task = client.TusDownloadAsync(first, cts.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.True(task.IsCanceled);
+        Assert.Equal(0, terminal);
+        Assert.Equal(Bytes("abc"), file.ToArray());
+        Assert.Equal(3, saved.Offset);
+        Assert.Equal(Tag, saved.ETag);
+
+        file.Position = 0;
+        var next = Options(file);
+        next.ResumeFrom = saved;
+        next.OnCompletedAsync = e => { terminal++; return Task.CompletedTask; };
+        using var second = new HttpClient(new Stub(r =>
+        {
+            Assert.Equal("bytes=3-", r.Headers.Range.ToString());
+            Assert.Equal(Tag, r.Headers.IfRange.ToString());
+            Assert.Equal("identity", r.Headers.AcceptEncoding.ToString());
+            return Reply(206, "def", "bytes 3-5/6");
+        }));
+        using (var response = await second.TusDownloadAsync(next))
+        {
+            Assert.Equal(6, response.DownloadedSize);
+            Assert.Equal(6, response.TotalSize);
+        }
+        Assert.True(file.CanWrite);
+        Assert.Equal(1, terminal);
+        Assert.Equal(Bytes("abcdef"), file.ToArray());
     }
 
     [Theory]
-    [InlineData("http://localhost:5094/files/fakefile")]
-    public async Task TusDownloadExceptionTest(string fileUrl)
+    [InlineData(200, "abcdef", null, Tag)]
+    [InlineData(206, "def", null, Tag)]
+    [InlineData(206, "def", "bytes 3-5/6", null)]
+    [InlineData(206, "def", "bytes 3-5/6", "\"v2\"")]
+    [InlineData(206, "def", "bytes 3-5/6", "W/\"v1\"")]
+    [InlineData(206, "cdef", "bytes 2-5/6", Tag)]
+    [InlineData(206, "de", "bytes 3-4/6", Tag)]
+    [InlineData(206, "def", "bytes 3-5/*", Tag)]
+    [InlineData(206, "de", "bytes 3-5/6", Tag)]
+    [InlineData(206, "defg", "bytes 3-6/7", Tag)]
+    [InlineData(416, "", "bytes */3", Tag)]
+    public async Task RejectBeforeWriting(int code, string data, string range, string etag)
     {
-        using var httpClient = new HttpClient();
-        Exception ex = null;
+        using var client = new HttpClient(new Stub(r => Reply(code, data, range, etag)));
+        using var file = new MemoryStream();
+        file.Write(Bytes("abc"));
+        file.Position = 0;
+        var options = Options(file);
+        options.ResumeFrom = new TusDownloadCheckpoint(Url, 3, Tag, 6);
+        int failed = 0, done = 0;
+        options.OnFailedAsync = e => { failed++; return Task.CompletedTask; };
+        options.OnCompletedAsync = e => { done++; return Task.CompletedTask; };
+        var error = await Assert.ThrowsAsync<TusException>(() => client.TusDownloadAsync(options));
+        Assert.Equal(code, (int)error.OriginHttpResponse.StatusCode);
+        Assert.Equal(1, failed);
+        Assert.Equal(0, done);
+        Assert.Equal(0, file.Position);
+        Assert.Equal(Bytes("abc"), file.ToArray());
+    }
 
-        TusDownloadRequestOption downloadRequestOption = new TusDownloadRequestOption
+    [Theory]
+    [InlineData(null)]
+    [InlineData("W/\"weak\"")]
+    [InlineData(Tag)]
+    public async Task FullDownloadReportsIndependentProgressSnapshots(string tag)
+    {
+        using var file = new MemoryStream();
+        var options = Options(file);
+        var history = new List<DownloadProgressEvent>();
+        options.OnProgressAsync = e => { history.Add(e); return Task.CompletedTask; };
+        using var client = new HttpClient(new Stub(r => Reply(200, "abcdef", null, tag)));
+        using var result = await client.TusDownloadAsync(options);
+        Assert.Equal(Bytes("abcdef"), file.ToArray());
+        Assert.Equal(3, history[0].DownloadedSize);
+        Assert.Equal(6, history[1].DownloadedSize);
+        Assert.Equal(tag == Tag, history[0].Checkpoint != null);
+        Assert.Null(history[1].Checkpoint);
+    }
+
+    [Fact]
+    public async Task NoCallbackStillThrowsFor404AndTransportFailure()
+    {
+        using var file = new MemoryStream();
+        using var http = new HttpClient(new Stub(r => Reply(404, "")));
+        using var offline = new HttpClient(new Stub(r => throw new HttpRequestException("offline")));
+        var ex = await Assert.ThrowsAsync<TusException>(() => http.TusDownloadAsync(Options(file)));
+        Assert.Equal(HttpStatusCode.NotFound, ex.OriginHttpResponse.StatusCode);
+        await Assert.ThrowsAsync<HttpRequestException>(() => offline.TusDownloadAsync(Options(file)));
+        Assert.Equal(0, file.Length);
+    }
+
+    [Fact]
+    public async Task CompletedHandlerCannotTriggerFailureHandler()
+    {
+        using var file = new MemoryStream();
+        var options = Options(file);
+        int failures = 0;
+        options.OnCompletedAsync = e => throw new InvalidOperationException();
+        options.OnFailedAsync = e => { failures++; return Task.CompletedTask; };
+        using var http = new HttpClient(new Stub(r => Reply(200, "")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => http.TusDownloadAsync(options));
+        Assert.Equal(0, failures);
+    }
+
+    [Fact]
+    public async Task PreventOldTailWrongResourceAndWrongSizeBeforeNetwork()
+    {
+        using var file = new MemoryStream();
+        file.Write(Bytes("old data"));
+        file.Position = 0;
+        var options = Options(file);
+        using var http = new HttpClient(new Stub(r => throw new InvalidOperationException("never send")));
+        await Assert.ThrowsAsync<ArgumentException>(() => http.TusDownloadAsync(options));
+        options.ResumeFrom = new TusDownloadCheckpoint(new Uri(Url, "/another"), file.Length, Tag);
+        await Assert.ThrowsAsync<ArgumentException>(() => http.TusDownloadAsync(options));
+        options.ResumeFrom = new TusDownloadCheckpoint(Url, 2, Tag);
+        await Assert.ThrowsAsync<ArgumentException>(() => http.TusDownloadAsync(options));
+        Assert.Equal(Bytes("old data"), file.ToArray());
+    }
+
+    [Fact]
+    public async Task RejectShortBodyEvenWithCorrectHeaders()
+    {
+        using var file = new MemoryStream();
+        file.Write(Bytes("abc"));
+        var options = Options(file);
+        options.ResumeFrom = new TusDownloadCheckpoint(Url, 3, Tag);
+        int done = 0;
+        options.OnCompletedAsync = e => { done++; return Task.CompletedTask; };
+        using var http = new HttpClient(new Stub(r =>
         {
-            FileLocation = new Uri(fileUrl),
-            OutputStream = new MemoryStream(),
-            OnPreSendRequestAsync = x => Task.CompletedTask,
-            OnProgressAsync = x => Task.CompletedTask,
-            OnCompletedAsync = x => Task.CompletedTask,
-            OnFailedAsync = x =>
-            {
-                ex = x.Exception;
-                _testOutputHelper.WriteLine($"error: {x.Exception.Message}");
-                return Task.CompletedTask;
-            }
-        };
+            var msg = Reply(206, "de", "bytes 3-5/6");
+            msg.Content.Headers.ContentLength = 3;
+            return msg;
+        }));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => http.TusDownloadAsync(options));
+        Assert.Equal(0, done);
+    }
 
-        var tusDownloadResp = await httpClient.TusDownloadAsync(downloadRequestOption, CancellationToken.None);
+    [Fact]
+    public async Task APreexistingPrefixDoesNotImplicitlyRequestResume()
+    {
+        using var file = new MemoryStream();
+        file.Write(Bytes("abc"));
+        using var http = new HttpClient(new Stub(r => Reply(200, "abcdef")));
+        await Assert.ThrowsAsync<ArgumentException>(() => http.TusDownloadAsync(Options(file)));
+        Assert.Equal(Bytes("abc"), file.ToArray());
+    }
 
-        Assert.NotNull(ex);
-        Assert.IsType<TusException>(ex);
+    [Theory]
+    [InlineData(206, "bytes 0-2/6", null)]
+    [InlineData(200, "bytes 0-2/6", null)]
+    [InlineData(200, null, "gzip")]
+    public async Task FreshDownloadRequiresAnUnencodedCompleteResponse(int status, string range, string encoding)
+    {
+        using var file = new MemoryStream();
+        using var client = new HttpClient(new Stub(r =>
+        {
+            var message = Reply(status, "abc", range);
+            if (encoding != null) message.Content.Headers.ContentEncoding.Add(encoding);
+            return message;
+        }));
+        await Assert.ThrowsAsync<TusException>(() => client.TusDownloadAsync(Options(file)));
+        Assert.Equal(0, file.Length);
+    }
 
-        var tusException = ex as TusException;
+    [Fact]
+    public async Task RefuseExcessBytesBeforeWritingPastTheAnnouncedLength()
+    {
+        using var file = new MemoryStream();
+        using var client = new HttpClient(new Stub(r =>
+        {
+            var message = Reply(200, "abcdef");
+            message.Content.Headers.ContentLength = 3;
+            return message;
+        }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.TusDownloadAsync(Options(file)));
+        Assert.Equal(Bytes("abc"), file.ToArray());
+    }
 
-        Assert.NotNull(tusException.OriginHttpRequest);
-        Assert.NotNull(tusException.OriginHttpResponse);
+    [Fact]
+    public async Task PreCancelledDownloadDoesNotReportSuccessOrFailure()
+    {
+        using var file = new MemoryStream();
+        var options = Options(file);
+        int notifications = 0;
+        options.OnCompletedAsync = e => { notifications++; return Task.CompletedTask; };
+        options.OnFailedAsync = e => { notifications++; return Task.CompletedTask; };
+        using var http = new HttpClient(new Stub(r => Reply(200, "data")));
+        var task = http.TusDownloadAsync(options, new CancellationToken(true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.True(task.IsCanceled);
+        Assert.Equal(0, notifications);
+        Assert.Equal(0, file.Length);
+    }
+
+    private sealed class Stub : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _reply;
+        public Stub(Func<HttpRequestMessage, HttpResponseMessage> reply) => _reply = reply;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(_reply(request));
+        }
     }
 }

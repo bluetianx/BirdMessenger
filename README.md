@@ -1,6 +1,4 @@
-<div style="text-align: left"><img src="docs/img/logo.png" height="120px">
-
-
+<img src="docs/img/logo.png" alt="BirdMessenger" height="120">
 
 # BirdMessenger
 
@@ -8,12 +6,15 @@
 >"Our aim is to solve the problem of unreliable file uploads once and for all. tus is a new open protocol for resumable uploads built on HTTP. It offers simple, cheap and reusable stacks for clients and servers. It supports any language, any platform and any network." - https://tus.io
 
 
-BirdMessenger 中文名为：青鸟——相传为西王母的信使。
-BirdMessnger 是一个基于.NET Standard 的 Tus协议的实现客户端。
+BirdMessenger is a .NET client for resumable tus uploads and HTTP downloads.
+
+BirdMessenger 中文名为青鸟，相传为西王母的信使。它支持基于 tus 协议的断点上传，4.1 预览版新增了 HTTP 下载和断点续传。
+
+[English guide](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_eng.md) · [中文文档](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_zh.md) · [Wiki](https://github.com/bluetianx/BirdMessenger/wiki)
 
 ## Features
 
-### Protocol implementation
+### tus uploads
 
 * Create
 * HEAD
@@ -21,7 +22,13 @@ BirdMessnger 是一个基于.NET Standard 的 Tus协议的实现客户端。
 * OPTIONS
 * DELETE
 
+### HTTP downloads (4.1.0-beta)
+
+Download files with progress and cancellation. Resume an interrupted download using a saved checkpoint when the server supports byte ranges and strong ETags.
+
 ## Install
+
+### Stable (4.0.0)
 
 Package manager
 
@@ -31,7 +38,38 @@ Package manager
 
 ``dotnet add package BirdMessenger --version 4.0.0``
 
+### Beta (4.1.0-beta)
+
+``dotnet add package BirdMessenger --version 4.1.0-beta``
+
+You can also download the package from the [GitHub pre-release](https://github.com/bluetianx/BirdMessenger/releases/tag/v4.1.0-beta) and use the folder containing the `.nupkg` as a local NuGet source.
+
 ## Getting Started
+
+### Download a file
+
+Use a URL that serves the file over HTTP GET. A tus upload URL works only if the server also exposes a download endpoint there.
+
+```csharp
+using BirdMessenger;
+
+static async Task DownloadAsync(HttpClient http, Uri url, string path, CancellationToken ct)
+{
+    using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+    using var result = await http.TusDownloadAsync(new TusDownloadRequestOption
+    {
+        FileLocation = url,
+        OutputStream = output
+    }, ct);
+    Console.WriteLine($"Downloaded {result.DownloadedSize} bytes");
+}
+```
+
+In `OnProgressAsync`, save the latest non-null `Checkpoint` alongside the matching partial file. To resume, reopen that file with `FileMode.Open` and pass the checkpoint as `ResumeFrom`. The client checks the response before appending. If the server ignores the range or the file has changed, the request fails and the existing prefix stays intact.
+
+See the [cancel and resume demo](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/samples/demo/Program.cs) and the download guide in [English](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/docs/doc_eng.md#tusdownloadasync) or [中文](https://github.com/bluetianx/BirdMessenger/blob/v4.1.0-beta/docs/doc_zh.md#tusdownloadasync).
+
+### Upload a file
 
 ```C#
 public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
@@ -75,7 +113,7 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
                 //UploadType = UploadType.Chunk,  // setting upload file with Stream or chunk ,default value is Stream
                 OnProgressAsync = x =>
                 {
-                    var uploadedProgress = (int)Math.Floor(100 * (double)x.UploadedSize / x.TotalSize);
+                    var uploadedProgress = x.TotalSize > 0 ? (int)(100d * x.UploadedSize / x.TotalSize.Value) : 0;
                     Console.WriteLine($"OnProgressAsync-TotalSize:{x.TotalSize}-UploadedSize:{x.UploadedSize}-uploadedProgress:{uploadedProgress}");
                     return Task.CompletedTask;
                 },
@@ -114,7 +152,7 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
             // file to be uploaded
             FileInfo fileInfo = new FileInfo(Path.Combine(location, @"TestFile/test.txt"));
             
-            var fileStream = new FileStream(fileInfo.FullName,FileMode.Open,FileAccess.Read);
+            using var fileStream = new FileStream(fileInfo.FullName,FileMode.Open,FileAccess.Read);
             MetadataCollection metadata = new MetadataCollection();
             metadata["filename"] = fileInfo.Name;
             TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
@@ -138,7 +176,7 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
                 {
                     isInvokeOnProgressAsync = true;
                     uploadedSize = x.UploadedSize;
-                    var uploadedProgress = (int)Math.Floor(100 * (double)x.UploadedSize / x.TotalSize);
+                    var uploadedProgress = x.TotalSize > 0 ? (int)(100d * x.UploadedSize / x.TotalSize.Value) : 0;
                     Console.WriteLine($"OnProgressAsync-TotalSize:{x.TotalSize}-UploadedSize:{x.UploadedSize}-uploadedProgress:{uploadedProgress}");
                     return Task.CompletedTask;
                 },

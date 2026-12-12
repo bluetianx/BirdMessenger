@@ -1,3 +1,7 @@
+# BirdMessenger 使用文档
+
+需要 HTTP 下载或断点续传时，安装 `4.1.0-beta` 并查看 [TusDownloadAsync](#tusdownloadasync)。只需上传功能时可以继续使用稳定版 `4.0.0`。
+
 ### 简单使用
 
 * 集成依赖注入
@@ -148,7 +152,7 @@
 
 ### API文档
 
-参考 samples 文件夹下面的demo 实例 以及 单元测试项目的 测试用例，其中 ITusClient 调用方法与 Httpclient 扩展方法一致
+上传相关方法可通过 `ITusClient` 或 `HttpClient` 扩展方法调用。下载请使用 `HttpClient` 或具体类型 `TusClient`，原有的 `ITusClient` 接口保持不变。
 
 #### TusCreateAsync
 
@@ -307,6 +311,63 @@ Task<TusDeleteResponse> TusDeleteAsync(TusDeleteRequestOption reqOption, Cancell
 ###### TusDeleteResponse
 
 继承 [TusResponseBase](#TusResponseBase)
+
+---
+
+#### TusDownloadAsync
+
+从 4.1.0-beta 起，客户端支持通过 HTTP GET 下载文件。服务端需要提供下载地址，部分服务端会将它与 tus 上传地址分开。
+
+```csharp
+Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
+    CancellationToken ct = default)
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `FileLocation` | 下载地址。使用相对路径时需设置 `HttpClient.BaseAddress`。 |
+| `OutputStream` | 由调用方管理的可写流。首次下载使用空流，续传使用原来的部分文件，流必须支持定位。 |
+| `ResumeFrom` | 首次下载留空。续传时传入与本地文件对应的 `TusDownloadCheckpoint`。 |
+| `DownloadBufferSize` | 每次读取的最大字节数，默认 1 MiB。 |
+| `OnProgressAsync` | 每次写入后报告累计的 `DownloadedSize`、可空的 `TotalSize` 和可用时的 `Checkpoint`。 |
+| `OnCompletedAsync` / `OnFailedAsync` | 分别通知完成和传输失败。失败仍抛出异常，主动取消会抛出 `OperationCanceledException`，不触发这两个回调。 |
+
+首次下载时可在进度回调中保存断点。需要跨进程恢复时，先刷新文件，再持久化对应的断点。断点包含原始地址、已写入的字节数、强 ETag 和可选的总长度。调用方需要确保本地已写入的内容没有被改动。
+
+```csharp
+// 首次下载使用新的临时文件。
+TusDownloadCheckpoint? saved = null;
+using var output = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write);
+using var download = await httpClient.TusDownloadAsync(new TusDownloadRequestOption
+{
+    FileLocation = fileUrl,
+    OutputStream = output,
+    OnProgressAsync = progress =>
+    {
+        if (progress.Checkpoint != null) saved = progress.Checkpoint;
+        return Task.CompletedTask;
+    }
+}, cancellationToken);
+```
+
+下载中断后，先关闭原来的输出流并确认断点与本地文件匹配。下次调用时使用新的取消令牌。
+
+```csharp
+// saved 来自前一次下载的进度回调。打开文件后无需手动设置 Position。
+using var part = new FileStream(partPath, FileMode.Open, FileAccess.Write);
+using var result = await httpClient.TusDownloadAsync(new TusDownloadRequestOption
+{
+    FileLocation = saved.FileLocation,
+    OutputStream = part,
+    ResumeFrom = saved
+}, cancellationToken);
+```
+
+续传要求本地长度等于 `saved.Offset`。客户端自行设置 `Range`、`If-Range` 和 `Accept-Encoding`。服务端须返回相同的强 ETag，并在一次 206 响应中提供从断点到文件末尾的完整字节范围和总长度。服务端不提供强 ETag 时仍可从头下载。
+
+若续传收到 200、416 或不匹配的响应头，客户端会在写入前抛出 `TusException`。传输中途失败时，已写入的字节可能保留。建议先下载到临时文件，成功后关闭文件再改名。释放 `TusDownloadResponse` 会释放 HTTP 消息，输出流仍由调用方关闭。
+
+[完整示例](../samples/demo/Program.cs) 演示了取消、关闭文件、重新打开并续传的过程。
 
 ---
 

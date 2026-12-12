@@ -1,4 +1,7 @@
 # Documentation
+
+For HTTP downloads, install `BirdMessenger` version `4.1.0-beta` and jump to [TusDownloadAsync](#tusdownloadasync). For the upload-only stable release, use `4.0.0`.
+
 ## Getting started
 
 * Integrate DI
@@ -146,7 +149,9 @@
               // tusPatchResp.OriginResponseMessage
               // tusPatchResp.OriginHttpRequestMessage
 
-Reference demo in sample or unit test case in Unit test
+  ```
+
+See the [sample client](../samples/demo/Program.cs) and [tests](../src/BirdMessenger.Test).
 
 
 ### Polly Integration 
@@ -355,6 +360,63 @@ Task<TusDeleteResponse> TusDeleteAsync(TusDeleteRequestOption reqOption, Cancell
 ---
 
 
+
+#### TusDownloadAsync
+
+Starting with 4.1.0-beta, use the `HttpClient` extension or the concrete `TusClient` class to download a file. The existing `ITusClient` interface remains unchanged. Supply a URL that supports HTTP GET, which may differ from the tus upload URL.
+
+```csharp
+Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
+    CancellationToken ct = default)
+```
+
+| Option | Behavior |
+| --- | --- |
+| `FileLocation` | Download URL. Relative paths require `HttpClient.BaseAddress`. |
+| `OutputStream` | A writable stream owned by the caller. Start with an empty stream or reopen the matching seekable partial file. |
+| `ResumeFrom` | Omit for a new download. To resume, supply the saved `TusDownloadCheckpoint` for this file. |
+| `DownloadBufferSize` | Maximum bytes per read. Defaults to 1 MiB. |
+| `OnProgressAsync` | Reports cumulative `DownloadedSize`, nullable `TotalSize` and an optional `Checkpoint` after each write. |
+| `OnCompletedAsync` / `OnFailedAsync` | Notify success or transfer failure. Failures still throw. Caller cancellation propagates as `OperationCanceledException` without either notification. |
+
+Save the checkpoint from a progress event when available. For recovery across processes, flush the partial file before persisting the matching checkpoint. It records the original URI, byte offset, strong ETag and optional total size. Keep the local prefix unchanged.
+
+```csharp
+// On the first attempt, use an empty output stream and a temporary path.
+TusDownloadCheckpoint? saved = null;
+using var output = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write);
+using var download = await httpClient.TusDownloadAsync(new TusDownloadRequestOption
+{
+    FileLocation = fileUrl,
+    OutputStream = output,
+    OnProgressAsync = progress =>
+    {
+        if (progress.Checkpoint != null) saved = progress.Checkpoint;
+        return Task.CompletedTask;
+    }
+}, cancellationToken);
+```
+
+After an interruption, close the first stream and check that the saved checkpoint matches the local file. Use a fresh cancellation token for the next call.
+
+```csharp
+// saved is a checkpoint from the earlier download. The client positions the stream.
+using var part = new FileStream(partPath, FileMode.Open, FileAccess.Write);
+using var result = await httpClient.TusDownloadAsync(new TusDownloadRequestOption
+{
+    FileLocation = saved.FileLocation,
+    OutputStream = part,
+    ResumeFrom = saved
+}, cancellationToken);
+```
+
+The partial file must contain exactly `saved.Offset` bytes. The client manages `Range`, `If-Range` and `Accept-Encoding`. Resume requires a matching strong ETag and one 206 response covering the entire remaining byte range with a known total length. Servers without a strong ETag still support fresh downloads.
+
+If a resume request returns 200, 416 or inconsistent response headers, the client throws a `TusException` before appending data. An interrupted body can leave additional bytes on disk. Download to a temporary file. Once the download succeeds, close the file before renaming it. Dispose `TusDownloadResponse` to release the HTTP messages and close the output stream separately.
+
+The [working example](../samples/demo/Program.cs) cancels a download, closes the file and resumes after reopening it.
+
+---
 
 #### TusRequestOptionBase
 

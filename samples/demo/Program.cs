@@ -89,7 +89,7 @@ static async Task DownloadFileAsync(Uri fileLocation)
     var downloadPath = Path.Combine(AppContext.BaseDirectory, "downloaded.txt");
     await using var outputStream = new FileStream(downloadPath, FileMode.Create, FileAccess.Write);
 
-    var downloadResponse = await httpClient.TusDownloadAsync(
+    using var downloadResponse = await httpClient.TusDownloadAsync(
         new TusDownloadRequestOption
         {
             FileLocation = fileLocation,
@@ -122,36 +122,50 @@ static async Task DownloadFileAsync(Uri fileLocation)
 
 static async Task DownloadFileWithResumeAsync(Uri fileLocation, FileInfo originalFile)
 {
-    using var httpClient = new HttpClient();
-    var downloadPath = Path.Combine(AppContext.BaseDirectory, "downloaded_resume.txt");
+    using var http = new HttpClient();
+    var path = Path.Combine(AppContext.BaseDirectory, "downloaded_resume.txt.part");
+    TusDownloadCheckpoint? saved = null;
+    using var stop = new CancellationTokenSource();
 
-    await using (var partialStream = new FileStream(downloadPath, FileMode.Create, FileAccess.Write))
+    // Interrupt after the first write, then close and reopen the partial file.
+    await using (var first = new FileStream(path, FileMode.Create, FileAccess.Write))
     {
-        var downloadResponse = await httpClient.TusDownloadAsync(
-            new TusDownloadRequestOption
+        try
+        {
+            using var full = await http.TusDownloadAsync(new TusDownloadRequestOption
             {
                 FileLocation = fileLocation,
-                OutputStream = partialStream,
-                DownloadBufferSize = 256 * 1024,
-                OnProgressAsync = evt =>
+                OutputStream = first,
+                DownloadBufferSize = 512,
+                OnProgressAsync = async progress =>
                 {
-                    Console.WriteLine($"Resume-download progress: {evt.DownloadedSize}/{evt.TotalSize}");
-                    return Task.CompletedTask;
-                },
-                OnCompletedAsync = evt =>
-                {
-                    Console.WriteLine("Resume-download completed!");
-                    return Task.CompletedTask;
+                    if (progress.Checkpoint is null) return;
+                    await first.FlushAsync();
+                    saved = progress.Checkpoint;
+                    stop.Cancel();
                 }
-            },
-            CancellationToken.None);
-
-        Console.WriteLine($"Resume-download bytes: {downloadResponse.DownloadedSize}");
+            }, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested && saved != null) { }
     }
 
-    var downloadedContent = await File.ReadAllTextAsync(downloadPath);
-    var originalContent = await File.ReadAllTextAsync(originalFile.FullName);
-    Console.WriteLine($"Content match: {downloadedContent == originalContent}");
+    if (saved != null)
+    {
+        await using var rest = new FileStream(path, FileMode.Open, FileAccess.Write);
+        using var result = await http.TusDownloadAsync(new TusDownloadRequestOption
+        {
+            FileLocation = fileLocation,
+            OutputStream = rest,
+            ResumeFrom = saved
+        });
+        Console.WriteLine($"Resumed at {saved.Offset}, HTTP {(int)result.OriginResponseMessage.StatusCode}, total {result.DownloadedSize}");
+    }
+
+    var actual = await File.ReadAllBytesAsync(path);
+    var expected = await File.ReadAllBytesAsync(originalFile.FullName);
+    if (!actual.SequenceEqual(expected)) throw new InvalidDataException("Downloaded data differs.");
+    File.Move(path, Path.ChangeExtension(path, null), overwrite: true);
+    Console.WriteLine("Content match: True");
 }
 
 static async Task UploadWithHttpClientAsync(Uri endpoint, FileInfo sampleFile)
