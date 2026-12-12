@@ -127,8 +127,14 @@ public class UploadIntegrityTest
     private sealed class ForwardOnlyStream : MemoryStream
     {
         public ForwardOnlyStream(byte[] data) : base(data, writable: false) { }
+        public long BytesRead => base.Position;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     }
 
@@ -137,11 +143,132 @@ public class UploadIntegrityTest
     [InlineData(UploadType.Chunk, true)]
     [InlineData(UploadType.Stream, false)]
     [InlineData(UploadType.Stream, true)]
-    public async Task ShorterLocalFileCannotCompleteAnUploadWithAKnownLength(UploadType mode, bool deferLength)
+    public async Task ForwardOnlyRetryCannotSkipOrDuplicateBytes(UploadType retryMode, bool reopen)
     {
         using var client = new HttpClient();
-        var url = await CreateAsync(client, 5);
-        using var source = new MemoryStream();
+        var url = await CreateAsync(client);
+        var bytes = new byte[] { 1, 2, 3, 4, 5 };
+        using var original = new ForwardOnlyStream(bytes);
+        int patches = 0, completions = 0;
+        var failures = new List<Exception>();
+        var options = new TusPatchRequestOption
+        {
+            FileLocation = url, Stream = original, UploadType = UploadType.Chunk,
+            UploadBufferSize = 2, IsUploadDeferLength = true,
+            OnPreSendRequestAsync = e =>
+            {
+                // The second chunk has been read locally but has not reached the server.
+                if (e.HttpRequestMsg.Method == HttpMethod.Patch && ++patches == 2)
+                    throw new IOException("Connection lost");
+                return Task.CompletedTask;
+            },
+            OnCompletedAsync = _ => { completions++; return Task.CompletedTask; },
+            OnFailedAsync = e => { failures.Add(e.Exception); return Task.CompletedTask; }
+        };
+        var interrupted = await client.TusPatchAsync(options);
+        Assert.Equal(2, interrupted.UploadedSize);
+        Assert.IsType<IOException>(Assert.Single(failures));
+
+        using var reopened = new ForwardOnlyStream(bytes);
+        var retrySource = reopen ? reopened : original;
+        var bytesRead = retrySource.BytesRead;
+        options.Stream = retrySource;
+        options.UploadType = retryMode;
+        failures.Clear();
+        var rejected = await client.TusPatchAsync(options);
+        Assert.Equal(bytesRead, retrySource.BytesRead);
+        Assert.Equal(2, patches);
+        Assert.Equal(0, completions);
+        Assert.IsType<TusException>(Assert.Single(failures));
+        Assert.Equal(HttpMethod.Head, rejected.OriginHttpRequestMessage.Method);
+        Assert.Equal(2, rejected.UploadedSize);
+
+        using var completeFile = new MemoryStream(bytes);
+        options.Stream = completeFile;
+        await client.TusPatchAsync(options);
+        Assert.Equal(1, completions);
+        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
+    }
+
+    [Theory]
+    [InlineData(UploadType.Chunk, false, 0)]
+    [InlineData(UploadType.Chunk, true, 0)]
+    [InlineData(UploadType.Stream, false, 0)]
+    [InlineData(UploadType.Stream, true, 0)]
+    [InlineData(UploadType.Chunk, false, 5)]
+    [InlineData(UploadType.Chunk, true, 5)]
+    [InlineData(UploadType.Stream, false, 5)]
+    [InlineData(UploadType.Stream, true, 5)]
+    public async Task CompletedUploadUsesHeadWithoutAnotherPatch(UploadType mode, bool deferLength, int size)
+    {
+        using var client = new HttpClient();
+        var url = await CreateAsync(client, size);
+        using var source = new MemoryStream(new byte[size]);
+        if (size > 0)
+        {
+            var first = await client.TusPatchAsync(new TusPatchRequestOption { FileLocation = url, Stream = source });
+            Assert.Equal(size, first.UploadedSize);
+            source.Position = 0;
+        }
+
+        var requests = new List<HttpMethod>();
+        var completions = new List<HttpResponseMessage>();
+        int failures = 0;
+        var result = await client.TusPatchAsync(new TusPatchRequestOption
+        {
+            FileLocation = url, Stream = source, UploadType = mode, IsUploadDeferLength = deferLength,
+            OnPreSendRequestAsync = e => { requests.Add(e.HttpRequestMsg.Method); return Task.CompletedTask; },
+            OnCompletedAsync = e => { completions.Add(e.OriginResponseMessage); return Task.CompletedTask; },
+            OnFailedAsync = _ => { failures++; return Task.CompletedTask; }
+        });
+
+        Assert.Equal(new[] { HttpMethod.Head }, requests);
+        Assert.Equal(0, failures);
+        Assert.Equal(size, result.UploadedSize);
+        Assert.Equal(TusVersion.V1_0_0, result.TusResumableVersion);
+        Assert.Equal(HttpMethod.Head, result.OriginHttpRequestMessage.Method);
+        Assert.NotNull(result.OriginResponseMessage);
+        Assert.Same(result.OriginResponseMessage, Assert.Single(completions));
+    }
+
+    [Theory]
+    [InlineData(UploadType.Chunk, false)]
+    [InlineData(UploadType.Chunk, true)]
+    [InlineData(UploadType.Stream, false)]
+    [InlineData(UploadType.Stream, true)]
+    public async Task UploadCompletionErrorPropagatesWithoutReportingTransferFailure(UploadType mode, bool deferLength)
+    {
+        using var client = new HttpClient();
+        var url = await CreateAsync(client);
+        using var data = new MemoryStream(new byte[] { 1, 2, 3 });
+        var error = new InvalidOperationException("Application callback failed");
+        int completions = 0, failures = 0;
+        var options = new TusPatchRequestOption
+        {
+            FileLocation = url, Stream = data, UploadType = mode, IsUploadDeferLength = deferLength,
+            OnCompletedAsync = _ => { completions++; throw error; },
+            OnFailedAsync = _ => { failures++; return Task.CompletedTask; }
+        };
+        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => client.TusPatchAsync(options)));
+        Assert.Equal(1, completions);
+        Assert.Equal(0, failures);
+        Assert.Equal(data.ToArray(), await client.GetByteArrayAsync(url));
+    }
+
+    [Theory]
+    [InlineData(UploadType.Chunk, false, 5, 0)]
+    [InlineData(UploadType.Chunk, true, 5, 0)]
+    [InlineData(UploadType.Stream, false, 5, 0)]
+    [InlineData(UploadType.Stream, true, 5, 0)]
+    [InlineData(UploadType.Chunk, false, 0, 1)]
+    [InlineData(UploadType.Chunk, true, 0, 1)]
+    [InlineData(UploadType.Stream, false, 0, 1)]
+    [InlineData(UploadType.Stream, true, 0, 1)]
+    public async Task MismatchedLengthCannotReportCompletion(UploadType mode, bool deferLength, int serverLength, int localLength)
+    {
+        using var client = new HttpClient();
+        var url = await CreateAsync(client, serverLength);
+        using var source = new MemoryStream(new byte[localLength]);
         int completions = 0;
         Exception failure = null;
         var result = await client.TusPatchAsync(new TusPatchRequestOption

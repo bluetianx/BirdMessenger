@@ -213,6 +213,74 @@ public class TusDownloadTest
         Assert.Equal(0, file.Length);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellingInFinalProgressKeepsTheVerifiedDownload(bool resume)
+    {
+        using var cancel = new CancellationTokenSource();
+        using var file = new MemoryStream();
+        var options = Options(file);
+        options.DownloadBufferSize = 2;
+        if (resume)
+        {
+            file.Write(Bytes("ab"));
+            options.ResumeFrom = new TusDownloadCheckpoint(Url, 2, Tag, 5);
+        }
+        var progress = new List<long>();
+        int completed = 0, failed = 0;
+        options.OnProgressAsync = e =>
+        {
+            progress.Add(e.DownloadedSize);
+            if (e.DownloadedSize == e.TotalSize) cancel.Cancel();
+            return Task.CompletedTask;
+        };
+        options.OnCompletedAsync = _ => { completed++; return Task.CompletedTask; };
+        options.OnFailedAsync = _ => { failed++; return Task.CompletedTask; };
+        using var client = new HttpClient(new Stub(_ => resume
+            ? Reply(206, "cde", "bytes 2-4/5")
+            : Reply(200, "abcde")));
+
+        using var result = await client.TusDownloadAsync(options, cancel.Token);
+        Assert.True(cancel.IsCancellationRequested);
+        Assert.Equal(resume ? new long[] { 4, 5 } : new long[] { 2, 4, 5 }, progress);
+        Assert.Equal(5, result.DownloadedSize);
+        Assert.Equal(1, completed);
+        Assert.Equal(0, failed);
+        Assert.Equal(Bytes("abcde"), file.ToArray());
+    }
+
+    [Fact]
+    public async Task UnknownLengthDownloadRemainsCancellableUntilEof()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var file = new MemoryStream();
+        var options = Options(file);
+        TusDownloadCheckpoint saved = null;
+        int terminal = 0;
+        options.OnProgressAsync = e =>
+        {
+            Assert.Null(e.TotalSize);
+            saved = e.Checkpoint;
+            if (e.DownloadedSize == 5) cancel.Cancel();
+            return Task.CompletedTask;
+        };
+        options.OnCompletedAsync = _ => { terminal++; return Task.CompletedTask; };
+        options.OnFailedAsync = _ => { terminal++; return Task.CompletedTask; };
+        using var client = new HttpClient(new Stub(_ =>
+        {
+            var response = Reply(200, "abcde");
+            response.Content.Headers.ContentLength = null;
+            return response;
+        }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.TusDownloadAsync(options, cancel.Token));
+        Assert.Equal(0, terminal);
+        Assert.Equal(5, saved.Offset);
+        Assert.Null(saved.TotalSize);
+        Assert.Equal(Bytes("abcde"), file.ToArray());
+    }
+
     [Fact]
     public async Task RefuseExcessBytesBeforeWritingPastTheAnnouncedLength()
     {
@@ -223,7 +291,11 @@ public class TusDownloadTest
             message.Content.Headers.ContentLength = 3;
             return message;
         }));
-        await Assert.ThrowsAsync<InvalidDataException>(() => client.TusDownloadAsync(Options(file)));
+        var options = Options(file);
+        int progress = 0;
+        options.OnProgressAsync = _ => { progress++; return Task.CompletedTask; };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.TusDownloadAsync(options));
+        Assert.Equal(0, progress);
         Assert.Equal(Bytes("abc"), file.ToArray());
     }
 

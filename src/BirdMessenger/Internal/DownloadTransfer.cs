@@ -166,10 +166,10 @@ internal static class DownloadTransfer
             if (next > total) throw new InvalidDataException("Body exceeds the announced length.");
             await output.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
             count = next;
-            if (options.OnProgressAsync != null)
+            if (options.OnProgressAsync != null && count != total)
             {
                 var progress = new DownloadProgressEvent(options, total) { DownloadedSize = count };
-                if (etag != null && output.CanSeek && (!total.HasValue || count < total))
+                if (etag != null && output.CanSeek)
                     progress.Checkpoint = new TusDownloadCheckpoint(uri, count, etag, total);
                 await options.OnProgressAsync(progress).ConfigureAwait(false);
             }
@@ -177,6 +177,14 @@ internal static class DownloadTransfer
         ct.ThrowIfCancellationRequested();
         if (total.HasValue && count != total) throw new EndOfStreamException("Download ended early.");
         if (output.CanSeek && output.Length != count) throw new IOException("Unexpected output length.");
+
+        // Report 100% only after verifying EOF and the file length. Cancellation from this
+        // notification cannot turn an already verified download into a partial one.
+        if (total > 0 && options.OnProgressAsync != null)
+        {
+            var progress = new DownloadProgressEvent(options, total) { DownloadedSize = count };
+            await options.OnProgressAsync(progress).ConfigureAwait(false);
+        }
         return count;
     }
 }

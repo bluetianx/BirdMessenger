@@ -234,9 +234,11 @@ Task<TusHeadResponse> TusHeadAsync(TusHeadRequestOption reqOption, CancellationT
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
-续传时请传入可定位的完整文件流。客户端会按服务端的 `Upload-Offset` 定位。如果本地长度和服务端已声明的总长度不一致，或服务端确认的偏移量与发送的字节数不符，客户端会停止上传并通过 `OnFailedAsync` 报告错误。
+首次上传可用 `IsUploadDeferLength = true` 发送长度未知的流。续传时请传入可定位的完整文件流，客户端会按服务端的 `Upload-Offset` 定位。如果服务端已有部分数据，客户端会在读取新数据前拒绝不可定位的流，以免漏传或重复上传。
 
-延迟声明长度时，即使文件为空或续传时已经没有剩余数据，客户端也会按需发送一次空的 PATCH 来确认总长度。请在 `OnCompletedAsync` 中处理上传成功。传输失败后方法仍可能返回部分进度，重试前可通过 `TusHeadAsync` 查询已确认的偏移量。
+如果本地长度与服务端已声明的总长度不一致，或服务端确认的偏移量与发送的字节数不符，客户端会停止上传。请注册 `OnFailedAsync` 接收传输错误。方法仍可能返回部分进度，重试前可通过 `TusHeadAsync` 查询已确认的偏移量。
+
+当 `HEAD` 确认已上传字节数等于已声明的总长度时，客户端直接将该响应传给 `OnCompletedAsync`，不再发送 `PATCH`。如果总长度尚未声明，即使没有剩余数据，也需要发送空的 `PATCH` 来确认总长度。完成回调自身抛出的异常会传给调用方，不会触发 `OnFailedAsync`。
 
 ##### 参数
 
@@ -340,7 +342,9 @@ Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
 | `ResumeFrom` | 首次下载留空。续传时传入与本地文件对应的 `TusDownloadCheckpoint`。 |
 | `DownloadBufferSize` | 每次读取的最大字节数，默认 1 MiB。 |
 | `OnProgressAsync` | 每次写入后报告累计的 `DownloadedSize`、可空的 `TotalSize` 和可用时的 `Checkpoint`。 |
-| `OnCompletedAsync` / `OnFailedAsync` | 分别通知完成和传输失败。失败仍抛出异常，主动取消会抛出 `OperationCanceledException`，不触发这两个回调。 |
+| `OnCompletedAsync` / `OnFailedAsync` | 分别通知完成和传输失败。失败仍抛出异常，传输中途取消会抛出 `OperationCanceledException`，不触发这两个回调。 |
+
+总长度已知时，客户端确认响应结束并校验长度后才报告 100% 进度。在这次回调中调用 `Cancel()` 并正常返回，下载仍会成功并触发 `OnCompletedAsync`。总长度未知时，读取到响应末尾前仍可取消。
 
 首次下载时可在进度回调中保存断点。需要跨进程恢复时，先刷新文件，再持久化对应的断点。断点包含原始地址、已写入的字节数、强 ETag 和可选的总长度。调用方需要确保本地已写入的内容没有被改动。
 
@@ -374,6 +378,8 @@ using var result = await httpClient.TusDownloadAsync(new TusDownloadRequestOptio
 ```
 
 续传要求本地长度等于 `saved.Offset`。客户端自行设置 `Range`、`If-Range` 和 `Accept-Encoding`。服务端须返回相同的强 ETag，并在一次 206 响应中提供从断点到文件末尾的完整字节范围和总长度。服务端不提供强 ETag 时仍可从头下载。
+
+如果本地文件比断点长，且能确认前 `saved.Offset` 字节与断点对应，请将这些字节复制到新的临时文件中再续传。文件过短或无法确认内容时，请保留原文件，另建文件重新下载。
 
 若续传收到 200、416 或不匹配的响应头，客户端会在写入前抛出 `TusException`。传输中途失败时，已写入的字节可能保留。建议先下载到临时文件，成功后关闭文件再改名。释放 `TusDownloadResponse` 会释放 HTTP 消息，输出流仍由调用方关闭。
 

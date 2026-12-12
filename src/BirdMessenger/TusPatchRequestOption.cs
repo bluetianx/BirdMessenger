@@ -8,7 +8,7 @@ namespace BirdMessenger;
 /// <summary>Controls the data source, transfer mode and callbacks for a tus upload.</summary>
 public class TusPatchRequestOption:TusRequestOptionBase
 {
-    /// <summary>The readable input stream. Use a seekable stream to resume at the offset reported by the server.</summary>
+    /// <summary>The readable input stream. Resuming a partial upload requires a seekable stream containing the complete file.</summary>
     public Stream Stream { get; set; }
     
     /// <summary>The URL returned when the upload was created.</summary>
@@ -29,7 +29,8 @@ public class TusPatchRequestOption:TusRequestOptionBase
     /// <summary>An optional callback for transfer failures. Inspect the exception before deciding whether to resume.</summary>
     public Func<UploadExceptionEvent,Task>? OnFailedAsync { get; set; }
     
-    /// <summary>An optional callback invoked when the upload finishes.</summary>
+    /// <summary>Receives the final PATCH response or the HEAD response for an already completed upload.</summary>
+    /// <remarks>Exceptions from this callback propagate to the caller without invoking <see cref="OnFailedAsync"/>.</remarks>
     public Func<UploadCompletedEvent,Task>? OnCompletedAsync { get; set; }
 
 }

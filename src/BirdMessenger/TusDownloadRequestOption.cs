@@ -22,6 +22,8 @@ public class TusDownloadRequestOption : TusRequestOptionBase
     public uint DownloadBufferSize = 1 * 1024 * 1024;
 
     /// <summary>An optional callback awaited after each write. Flush the partial file before persisting a checkpoint.</summary>
+    /// <remarks>For a known length, the client reports 100% after verifying the download. Requesting cancellation
+    /// from that notification and returning normally leaves the download complete.</remarks>
     public Func<DownloadProgressEvent, Task>? OnProgressAsync { get; set; }
 
     /// <summary>An optional callback awaited once all bytes have been written and the final length has been checked.</summary>

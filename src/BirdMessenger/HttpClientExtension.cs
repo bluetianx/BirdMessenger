@@ -167,7 +167,8 @@ public static class HttpClientExtension
         return tusResp;
     }
 
-    private static void ValidateUploadSourceLength(TusHeadResponse head, long? sourceLength)
+    // A completed resource needs only HEAD. Otherwise, position the source before the first PATCH.
+    private static TusPatchResponse PrepareUploadSource(TusHeadResponse head, Stream source, long? sourceLength)
     {
         if (sourceLength.HasValue && (head.UploadOffset > sourceLength.Value ||
             (head.UploadLength >= 0 && head.UploadLength != sourceLength.Value)))
@@ -175,6 +176,27 @@ public static class HttpClientExtension
             throw new TusException("The input length is incompatible with the remote upload.",
                 head.OriginHttpRequestMessage, head.OriginResponseMessage);
         }
+
+        if (head.UploadLength >= 0 && head.UploadOffset == head.UploadLength)
+        {
+            return new TusPatchResponse
+            {
+                UploadedSize = head.UploadOffset,
+                TusResumableVersion = head.TusResumableVersion,
+                OriginHttpRequestMessage = head.OriginHttpRequestMessage,
+                OriginResponseMessage = head.OriginResponseMessage
+            };
+        }
+
+        if (head.UploadOffset > 0 && !source.CanSeek)
+        {
+            throw new TusException("Resuming a partial upload requires a seekable stream containing the complete file.",
+                head.OriginHttpRequestMessage, head.OriginResponseMessage);
+        }
+
+        if (source.CanSeek && source.Position != head.UploadOffset)
+            source.Seek(head.UploadOffset, SeekOrigin.Begin);
+        return null;
     }
 
     private static long ConfirmPatchOffset(HttpRequestMessage request, HttpResponseMessage response, long expected)
@@ -186,11 +208,12 @@ public static class HttpClientExtension
         return offset;
     }
 
-    private static async Task<TusPatchResponse> TusPatchWithChunkAsync(HttpClient httpClient,TusPatchRequestOption reqOption, CancellationToken ct = default)
+    private static async Task<(TusPatchResponse Response, bool Completed)> TusPatchWithChunkAsync(HttpClient httpClient,TusPatchRequestOption reqOption, CancellationToken ct = default)
     {
         long totalSize = reqOption.Stream.Length;
         long uploadedSize = 0;
-        TusPatchResponse tusPatchResponse = new TusPatchResponse();
+        var tusPatchResponse = new TusPatchResponse();
+        bool completed = false;
         HttpRequestMessage httpReqMsg = null;
         HttpResponseMessage response = null;
         try
@@ -207,11 +230,8 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
-            ValidateUploadSourceLength(tusHeadResp, totalSize);
-            if (uploadedSize != reqOption.Stream.Position)
-            {
-                reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
-            }
+            var existing = PrepareUploadSource(tusHeadResp, reqOption.Stream, totalSize);
+            if (existing != null) return (existing, true);
 
             var buffer = new byte[reqOption.UploadBufferSize];
             bool declareLength = tusHeadResp.UploadLength < 0;
@@ -279,11 +299,7 @@ public static class HttpClientExtension
                     tusPatchResponse.TusResumableVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
                 }
 
-                if (reqOption.OnCompletedAsync is not null)
-                {
-                    UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
-                    await reqOption.OnCompletedAsync(uploadCompletedEvent);
-                }
+                completed = true;
             }
         }
         catch (TusException tusException)
@@ -316,7 +332,7 @@ public static class HttpClientExtension
         tusPatchResponse.OriginResponseMessage = response;
         tusPatchResponse.UploadedSize = uploadedSize;
 
-        return tusPatchResponse;
+        return (tusPatchResponse, completed);
     }
 
     /// <summary>Continues a tus upload from the server offset using a stream or a sequence of chunks.</summary>
@@ -353,44 +369,26 @@ public static class HttpClientExtension
                 "UploadBufferSize must be a positive Int32.");
         }
 
-        TusPatchResponse tusPatchResponse;
-        if (reqOption.IsUploadDeferLength)
+        var transfer = (reqOption.UploadType, reqOption.IsUploadDeferLength) switch
         {
-            if (reqOption.UploadType == UploadType.Chunk)
-            {
-                tusPatchResponse = await TusPatchDeferLengthWithChunkAsync(httpClient, reqOption, ct);
-            }
-            else if (reqOption.UploadType == UploadType.Stream)
-            {
-                tusPatchResponse = await TusPatchDeferLengthWithStreamingAsync(httpClient, reqOption, ct);
-            }
-            else
-            {
-                throw new ArgumentOutOfRangeException(nameof(reqOption.UploadType));
-            }
-        }
-        else
-        {
-            if (reqOption.UploadType == UploadType.Chunk)
-            {
-                tusPatchResponse = await TusPatchWithChunkAsync(httpClient, reqOption, ct);
-            }
-            else if (reqOption.UploadType == UploadType.Stream)
-            {
-                tusPatchResponse = await TusPatchWithStreamingAsync(httpClient, reqOption, ct);
-            }
-            else
-            {
-                throw new ArgumentOutOfRangeException(nameof(reqOption.UploadType));
-            }
-        }
-        
+            (UploadType.Chunk, false) => TusPatchWithChunkAsync(httpClient, reqOption, ct),
+            (UploadType.Chunk, true) => TusPatchDeferLengthWithChunkAsync(httpClient, reqOption, ct),
+            (UploadType.Stream, false) => TusPatchWithStreamingAsync(httpClient, reqOption, ct),
+            (UploadType.Stream, true) => TusPatchDeferLengthWithStreamingAsync(httpClient, reqOption, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(reqOption.UploadType))
+        };
 
-        return tusPatchResponse;
+        // A caller's completion handler can fail after the server has accepted the upload.
+        // Run it outside the transfer exception handlers so it cannot also trigger OnFailedAsync.
+        var (response, completed) = await transfer;
+        if (completed && reqOption.OnCompletedAsync is not null)
+            await reqOption.OnCompletedAsync(new UploadCompletedEvent(reqOption, response.OriginResponseMessage));
+
+        return response;
     }
-    
+
     // The input may have no length, so declare it when the end of the stream is reached.
-     private static async Task<TusPatchResponse> TusPatchDeferLengthWithChunkAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
+    private static async Task<(TusPatchResponse Response, bool Completed)> TusPatchDeferLengthWithChunkAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
     {
         // Try to get total size, but handle streams where Length is not available
         long? totalSize = null;
@@ -407,7 +405,8 @@ public static class HttpClientExtension
         }
         
         long uploadedSize = 0;
-        TusPatchResponse tusPatchResponse = new TusPatchResponse();
+        var tusPatchResponse = new TusPatchResponse();
+        bool completed = false;
         HttpRequestMessage httpReqMsg = null;
         HttpResponseMessage response = null;
         try
@@ -424,11 +423,8 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
-            ValidateUploadSourceLength(tusHeadResp, totalSize);
-            if (reqOption.Stream.CanSeek && uploadedSize != reqOption.Stream.Position)
-            {
-                reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
-            }
+            var existing = PrepareUploadSource(tusHeadResp, reqOption.Stream, totalSize);
+            if (existing != null) return (existing, true);
 
             var buffer = new byte[reqOption.UploadBufferSize];
             bool declareLength = tusHeadResp.UploadLength < 0;
@@ -505,11 +501,7 @@ public static class HttpClientExtension
                     tusPatchResponse.TusResumableVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
                 }
 
-                if (reqOption.OnCompletedAsync is not null)
-                {
-                    UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
-                    await reqOption.OnCompletedAsync(uploadCompletedEvent);
-                }
+                completed = true;
             }
         }
         catch (TusException tusException)
@@ -542,11 +534,11 @@ public static class HttpClientExtension
         tusPatchResponse.OriginResponseMessage = response;
         tusPatchResponse.UploadedSize = uploadedSize;
 
-        return tusPatchResponse;
+        return (tusPatchResponse, completed);
     }
 
     // The input may have no length, so declare it when the end of the stream is reached.
-    private static async Task<TusPatchResponse> TusPatchDeferLengthWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
+    private static async Task<(TusPatchResponse Response, bool Completed)> TusPatchDeferLengthWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
     {
         // Try to get total size, but handle streams where Length is not available
         long? totalSize = null;
@@ -563,7 +555,8 @@ public static class HttpClientExtension
         }
         
         long uploadedSize = 0;
-        TusPatchResponse tusPatchResponse = new TusPatchResponse();
+        var tusPatchResponse = new TusPatchResponse();
+        bool completed = false;
         HttpRequestMessage httpReqMsg = null;
         HttpResponseMessage response = null;
         try
@@ -580,12 +573,8 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
-            ValidateUploadSourceLength(tusHeadResp, totalSize);
-
-            if (reqOption.Stream.CanSeek && uploadedSize != reqOption.Stream.Position)
-            {
-                reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
-            }
+            var existing = PrepareUploadSource(tusHeadResp, reqOption.Stream, totalSize);
+            if (existing != null) return (existing, true);
 
             UploadProgressEvent uploadProgressEvent = new UploadProgressEvent(reqOption, totalSize)
             {
@@ -647,19 +636,8 @@ public static class HttpClientExtension
                 var finalTusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
                 tusPatchResponse.TusResumableVersion = finalTusVersion;
             }
-            
-            // For streaming upload with known length, verify server received expected amount
-            // For deferred-length, the server's 204 response confirms successful completion
-            if (reqOption.OnCompletedAsync is not null)
-            {
-                bool isComplete = !totalSize.HasValue || (totalSize.Value == uploadedSize);
-                
-                if (isComplete)
-                {
-                    UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
-                    await reqOption.OnCompletedAsync(uploadCompletedEvent);
-                }
-            }
+
+            completed = !totalSize.HasValue || totalSize.Value == uploadedSize;
         }
         catch (TusException tusException)
         {
@@ -691,7 +669,7 @@ public static class HttpClientExtension
         tusPatchResponse.OriginHttpRequestMessage = httpReqMsg;
         tusPatchResponse.OriginResponseMessage = response;
         tusPatchResponse.UploadedSize = uploadedSize;
-        return tusPatchResponse;
+        return (tusPatchResponse, completed);
     }
 
     // Declare the final length with an empty PATCH once the stream has ended.
@@ -728,12 +706,13 @@ public static class HttpClientExtension
     }
 
 
-    private static async Task<TusPatchResponse> TusPatchWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption,
+    private static async Task<(TusPatchResponse Response, bool Completed)> TusPatchWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption,
         CancellationToken ct)
     {
         long totalSize = reqOption.Stream.Length;
         long uploadedSize = 0;
-        TusPatchResponse tusPatchResponse = new TusPatchResponse();
+        var tusPatchResponse = new TusPatchResponse();
+        bool completed = false;
         HttpRequestMessage httpReqMsg = null;
         HttpResponseMessage response = null;
         try
@@ -750,12 +729,8 @@ public static class HttpClientExtension
 
             var tusHeadResp = await httpClient.TusHeadAsync(tusHeadRequestOption, ct);
             uploadedSize = tusHeadResp.UploadOffset;
-            ValidateUploadSourceLength(tusHeadResp, totalSize);
-
-            if (uploadedSize != reqOption.Stream.Position)
-            {
-                reqOption.Stream.Seek(uploadedSize, SeekOrigin.Begin);
-            }
+            var existing = PrepareUploadSource(tusHeadResp, reqOption.Stream, totalSize);
+            if (existing != null) return (existing, true);
 
             UploadProgressEvent uploadProgressEvent = new UploadProgressEvent(reqOption, totalSize)
             {
@@ -804,14 +779,7 @@ public static class HttpClientExtension
                 }
             }
 
-            if (totalSize == uploadedSize)
-            {
-                if (reqOption.OnCompletedAsync is not null)
-                {
-                    UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
-                    await reqOption.OnCompletedAsync(uploadCompletedEvent);
-                }
-            }
+            completed = totalSize == uploadedSize;
         }
         catch (TusException tusException)
         {
@@ -843,7 +811,7 @@ public static class HttpClientExtension
         tusPatchResponse.OriginHttpRequestMessage = httpReqMsg;
         tusPatchResponse.OriginResponseMessage = response;
         tusPatchResponse.UploadedSize = uploadedSize;
-        return tusPatchResponse;
+        return (tusPatchResponse, completed);
     }
 
     /// <summary>Queries the server for the tus versions and extensions it supports.</summary>

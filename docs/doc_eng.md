@@ -255,9 +255,11 @@ resume upload file
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
-To resume, supply the complete seekable file. The client seeks to the server's `Upload-Offset`. A mismatch between the file length and the declared upload length, or an unexpected offset in a PATCH acknowledgement, stops the transfer and invokes `OnFailedAsync` when registered.
+For a new upload, use `IsUploadDeferLength = true` to send a stream of unknown length. To resume, supply the complete seekable file. The client seeks to the server's `Upload-Offset`. When the server already holds part of the file, the client rejects a non-seekable stream before reading any more bytes to avoid gaps or duplicates.
 
-For deferred uploads, an empty file or a resume at the end of the file may still require an empty PATCH to declare the length. Handle success in `OnCompletedAsync`. A failed transfer can return partial progress. Use `TusHeadAsync` to check the confirmed offset before retrying.
+A mismatch between the file length and the declared upload length, or an unexpected offset in a PATCH acknowledgement, stops the transfer. Register `OnFailedAsync` to receive transfer errors. A failed transfer can return partial progress. Use `TusHeadAsync` to check the confirmed offset before retrying.
+
+When `HEAD` confirms that the offset equals the declared length, the client passes the HEAD response to `OnCompletedAsync` and skips `PATCH`. If the length is still undeclared and no bytes remain, the client sends an empty `PATCH` to declare it. Exceptions from the completion handler propagate to the caller without triggering `OnFailedAsync`.
 
 
 
@@ -385,7 +387,9 @@ Task<TusDownloadResponse> TusDownloadAsync(TusDownloadRequestOption reqOption,
 | `ResumeFrom` | Omit for a new download. To resume, supply the saved `TusDownloadCheckpoint` for this file. |
 | `DownloadBufferSize` | Maximum bytes per read. Defaults to 1 MiB. |
 | `OnProgressAsync` | Reports cumulative `DownloadedSize`, nullable `TotalSize` and an optional `Checkpoint` after each write. |
-| `OnCompletedAsync` / `OnFailedAsync` | Notify success or transfer failure. Failures still throw. Caller cancellation propagates as `OperationCanceledException` without either notification. |
+| `OnCompletedAsync` / `OnFailedAsync` | Notify success or transfer failure. Failures still throw. Cancellation during the transfer propagates as `OperationCanceledException` without either notification. |
+
+For a known total size, the client reports 100% only after confirming the end of the response and checking the length. If that progress handler calls `Cancel()` and returns normally, the download still succeeds and `OnCompletedAsync` runs. For an unknown total size, cancellation remains possible until the client reads the end of the response.
 
 Save the checkpoint from a progress event when available. For recovery across processes, flush the partial file before persisting the matching checkpoint. It records the original URI, byte offset, strong ETag and optional total size. Keep the local prefix unchanged.
 
@@ -419,6 +423,8 @@ using var result = await httpClient.TusDownloadAsync(new TusDownloadRequestOptio
 ```
 
 The partial file must contain exactly `saved.Offset` bytes. The client manages `Range`, `If-Range` and `Accept-Encoding`. Resume requires a matching strong ETag and one 206 response covering the entire remaining byte range with a known total length. Servers without a strong ETag still support fresh downloads.
+
+If the file is longer than the saved offset and you can verify its prefix, copy the first `saved.Offset` bytes to a new temporary file and resume there. If the file is shorter or you cannot verify the prefix, keep the original and start a fresh download in a new file.
 
 If a resume request returns 200, 416 or inconsistent response headers, the client throws a `TusException` before appending data. An interrupted body can leave additional bytes on disk. Download to a temporary file. Once the download succeeds, close the file before renaming it. Dispose `TusDownloadResponse` to release the HTTP messages and close the output stream separately.
 
