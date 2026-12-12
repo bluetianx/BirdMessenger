@@ -371,6 +371,97 @@ public class HttpClientExtensionTest
     }
 
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(5, false)]
+    [InlineData(5, true)]
+    public async Task ChunkUpload_DeclaresDeferredLengthBeforeCompletionWhenNoBytesRemain(int size, bool deferLength)
+    {
+        using var client = new HttpClient();
+        var created = await client.TusCreateAsync(new TusCreateRequestOption
+        {
+            Endpoint = TusEndpoint,
+            IsUploadDeferLength = true
+        });
+        var bytes = new byte[size];
+        if (size > 0)
+        {
+            // Simulate an interruption after the last data chunk but before declaring the length.
+            using var chunk = new HttpRequestMessage(HttpMethod.Patch, created.FileLocation);
+            chunk.Headers.Add(TusHeaders.TusResumable, "1.0.0");
+            chunk.Headers.Add(TusHeaders.UploadOffset, "0");
+            chunk.Content = new ByteArrayContent(bytes);
+            chunk.Content.Headers.Add(TusHeaders.ContentType, TusHeaders.UploadContentTypeValue);
+            using var response = await client.SendAsync(chunk);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        using var data = new MemoryStream(bytes);
+        var lengthsAtCompletion = new List<long>();
+        var result = await client.TusPatchAsync(new TusPatchRequestOption
+        {
+            FileLocation = created.FileLocation,
+            Stream = data,
+            UploadType = UploadType.Chunk,
+            IsUploadDeferLength = deferLength,
+            OnCompletedAsync = async evt =>
+            {
+                var head = await client.TusHeadAsync(new TusHeadRequestOption { FileLocation = created.FileLocation });
+                lengthsAtCompletion.Add(head.UploadLength);
+            }
+        });
+
+        Assert.Equal(new[] { data.Length }, lengthsAtCompletion);
+        Assert.Equal(data.Length, result.UploadedSize);
+        Assert.Equal(HttpStatusCode.NoContent, result.OriginResponseMessage.StatusCode);
+        Assert.Equal(0L, result.OriginHttpRequestMessage.Content.Headers.ContentLength);
+        Assert.Equal(TusVersion.V1_0_0, result.TusResumableVersion);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChunkUpload_DoesNotCompleteWhenFinalLengthPatchIsRejected(bool deferLength)
+    {
+        using var client = new HttpClient();
+        var created = await client.TusCreateAsync(new TusCreateRequestOption
+        {
+            Endpoint = TusEndpoint,
+            IsUploadDeferLength = true
+        });
+        using var data = new MemoryStream();
+        bool completed = false;
+        HttpStatusCode? failure = null;
+        await client.TusPatchAsync(new TusPatchRequestOption
+        {
+            FileLocation = created.FileLocation,
+            Stream = data,
+            UploadType = UploadType.Chunk,
+            IsUploadDeferLength = deferLength,
+            OnPreSendRequestAsync = evt =>
+            {
+                // Omit a required header so the server rejects the final PATCH.
+                if (evt.HttpRequestMsg.Method == HttpMethod.Patch)
+                    evt.HttpRequestMsg.Headers.Remove(TusHeaders.UploadOffset);
+                return Task.CompletedTask;
+            },
+            OnCompletedAsync = evt =>
+            {
+                completed = true;
+                return Task.CompletedTask;
+            },
+            OnFailedAsync = evt =>
+            {
+                failure = evt.OriginResponseMessage?.StatusCode;
+                return Task.CompletedTask;
+            }
+        });
+
+        Assert.False(completed);
+        Assert.Equal(HttpStatusCode.BadRequest, failure);
+    }
+
+    [Theory]
     [InlineData(UploadType.Chunk, 1 * 1024)]
     [InlineData(UploadType.Chunk, 4 * 1024 * 1024)]
     public async Task TestPatchAsyncWithDeferLength_Chunk(UploadType uploadOption, uint bufferSize)

@@ -246,8 +246,16 @@ public static class HttpClientExtension
                 }
             }
 
-            if (totalSize == uploadedSize)
+            if (totalSize == uploadedSize && !ct.IsCancellationRequested)
             {
+                // Empty files and resumes at EOF have no data PATCH to carry the length.
+                if (declareLength)
+                {
+                    response = await SendFinalDeferredLengthPatchAsync(httpClient, reqOption, uploadedSize, ct);
+                    httpReqMsg = response.RequestMessage;
+                    tusPatchResponse.TusResumableVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
+                }
+
                 if (reqOption.OnCompletedAsync is not null)
                 {
                     UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
@@ -461,24 +469,21 @@ public static class HttpClientExtension
                 }
             }
 
-            // For deferred length uploads (when size was unknown), send final PATCH to set Upload-Length
-            // According to TUS spec: "the Client MUST set the Upload-Length header in the next PATCH request, once the length is known"
-            // Reference: https://github.com/tus/tus-resumable-upload-protocol/blob/main/protocol.md
-            if (!totalSize.HasValue && reachedEndOfStream && declareLength)
+            bool isDataComplete = totalSize.HasValue ? totalSize.Value == uploadedSize : reachedEndOfStream;
+            if (isDataComplete && !ct.IsCancellationRequested)
             {
-                response = await SendFinalDeferredLengthPatchAsync(httpClient, reqOption, uploadedSize, ct);
-                var tusVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
-                tusPatchResponse.TusResumableVersion = tusVersion;
-            }
-            
-            // Check if upload is complete - for known length, check if we uploaded all bytes
-            // For deferred length, check if we reached end of stream
-            bool isComplete = totalSize.HasValue ? (totalSize.Value == uploadedSize) : reachedEndOfStream;
-            
-            if (isComplete && reqOption.OnCompletedAsync is not null)
-            {
-                UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
-                await reqOption.OnCompletedAsync(uploadCompletedEvent);
+                if (declareLength)
+                {
+                    response = await SendFinalDeferredLengthPatchAsync(httpClient, reqOption, uploadedSize, ct);
+                    httpReqMsg = response.RequestMessage;
+                    tusPatchResponse.TusResumableVersion = response.GetValueOfHeader(TusHeaders.TusResumable).ConvertToTusVersion();
+                }
+
+                if (reqOption.OnCompletedAsync is not null)
+                {
+                    UploadCompletedEvent uploadCompletedEvent = new UploadCompletedEvent(reqOption, response);
+                    await reqOption.OnCompletedAsync(uploadCompletedEvent);
+                }
             }
         }
         catch (TusException tusException)
