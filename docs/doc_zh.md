@@ -2,6 +2,10 @@
 
 需要 HTTP 下载或断点续传时，安装 `4.1.0-beta` 并查看 [TusDownloadAsync](#tusdownloadasync)。只需上传功能时可以继续使用稳定版 `4.0.0`。
 
+### 调试 BirdMessenger 源码
+
+使用 `4.1.0-beta` 时，在调试器中添加 NuGet 符号服务器 `https://symbols.nuget.org/download/symbols` 并启用 Source Link。从该版本之后的新包开始，直接引用包的 SDK 风格应用默认在 Debug 构建时将包含源码的 PDB 复制到 DLL 旁边。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。详见[调试说明](nuget.md#debug-the-library)。
+
 ### 简单使用
 
 * 集成依赖注入

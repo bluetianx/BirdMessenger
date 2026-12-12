@@ -2,6 +2,10 @@
 
 For HTTP downloads, install `BirdMessenger` version `4.1.0-beta` and jump to [TusDownloadAsync](#tusdownloadasync). For the upload-only stable release, use `4.0.0`.
 
+## Source debugging
+
+For `4.1.0-beta`, enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. Later releases include source and portable symbols in the package. See [debugging the library](nuget.md#debug-the-library).
+
 ## Getting started
 
 * Integrate DI

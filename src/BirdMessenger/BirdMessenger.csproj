@@ -19,14 +19,14 @@
 
     <PropertyGroup>
         <PublishRepositoryUrl>true</PublishRepositoryUrl>
-        <EmbedUntrackedSources>true</EmbedUntrackedSources>
+        <DebugType>portable</DebugType>
+        <EmbedAllSources>true</EmbedAllSources>
+        <!-- Ship the same symbols locally and on NuGet's symbol server. -->
+        <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
         <IncludeSymbols>true</IncludeSymbols>
         <SymbolPackageFormat>snupkg</SymbolPackageFormat>
         <LangVersion>latest</LangVersion>
     </PropertyGroup>
-    <ItemGroup>
-        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.0.0" PrivateAssets="All" />
-    </ItemGroup>
 
     <ItemGroup>
         <Compile Remove="Configuration\**" />
@@ -41,7 +41,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <None Include="..\..\README.md" Pack="true" PackagePath="\"/>
+      <None Include="build/BirdMessenger.targets" Pack="true" PackagePath="build/" />
+      <None Include="../../docs/nuget.md" Pack="true" PackagePath="README.md" />
       <Content Include="..\..\docs\img\logo.png" Pack="true" PackagePath="\">
         <Link>logo.png</Link>
       </Content>

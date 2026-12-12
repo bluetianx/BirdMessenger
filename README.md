@@ -215,7 +215,9 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
 
 ## Development
 
-Development is done on the 'master' branch.
+Development is done on `master`. See [debugging the library](docs/nuget.md#debug-the-library) and the [release checklist](docs/publishing.md).
+
+Starting with the next release after `4.1.0-beta`, the package includes portable symbols and embedded source. For `4.1.0-beta`, load symbols from the [NuGet symbol server](https://symbols.nuget.org/download/symbols) and enable Source Link.
 
 ## Support and Sponsorship
 
