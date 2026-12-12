@@ -3,6 +3,9 @@ using System.Net;
 using BirdMessenger;
 using BirdMessenger.Infrastructure;
 
+if (args.Length != 1 || args[0] != $"net{Environment.Version.Major}.0")
+    throw new InvalidOperationException($"Unexpected consumer runtime .NET {Environment.Version}.");
+
 using var http = new HttpClient();
 var client = new TusClient(http);
 var created = await client.TusCreateAsync(new TusCreateRequestOption
@@ -81,7 +84,7 @@ try
 
     if (!File.ReadAllBytes(path).SequenceEqual(bytes))
         throw new InvalidDataException("Downloaded bytes differ from the uploaded file.");
-    Console.WriteLine($"{typeof(TusClient).Assembly.FullName} passed the upload and resume checks.");
+    Console.WriteLine($".NET {Environment.Version} loaded {typeof(TusClient).Assembly.FullName} and passed the upload and resume checks.");
 }
 finally
 {

@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
+        <!-- Keep local builds available with the .NET 10 SDK. Release checks require .NET 11. -->
+        <TargetFrameworks Condition="'$(NETCoreAppMaximumVersion)' &gt;= '11.0'">$(TargetFrameworks);net11.0</TargetFrameworks>
 
         <IsPackable>false</IsPackable>
     </PropertyGroup>

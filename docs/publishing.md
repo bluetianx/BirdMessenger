@@ -7,7 +7,9 @@
 
 ## Local verification and CI
 
-Install the .NET 10 SDK and the .NET 6 and 8 runtimes. With port 5094 free, run the same checks as [Test BirdMessenger](../.github/workflows/test.yml) from the repository root on macOS or Linux.
+Use the .NET 11 SDK for release checks. The same `dotnet` installation needs the .NET 6, 8, 10 and 11 runtimes and the ASP.NET Core 10 runtime for the sample server. Check `dotnet --version` and `dotnet --list-runtimes` if multiple SDK installations share a machine. Developers using the .NET 10 SDK can still build the solution and run the .NET 6, 8 and 10 tests locally.
+
+With port 5094 free, run the same checks as [Test BirdMessenger](../.github/workflows/test.yml) from the repository root on macOS or Linux.
 
 ```sh
 version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)
@@ -16,8 +18,9 @@ bash eng/build-release.sh "$version" "$(mktemp -d)"
 
 The test workflow runs on pull requests and pushes to `master` with read-only repository access. It checks the local package without contacting the NuGet publishing service.
 
-* Each .NET 6, 8 and 10 test run uses the sample server. The suite generates its own upload data and checks the contents after resuming.
-* A separate .NET 10 app installs the built package in an isolated cache. Both Debug and Release runs upload a file, cancel a download, check that a stale ETag leaves the prefix intact, resume from disk and compare the bytes.
+* The release build treats missing nullable annotation contexts (`CS8632`) and unsupported executable targets (`NETSDK1138`) as errors. The benchmark project targets .NET 10.
+* Each .NET 6, 8, 10 and 11 test run uses the sample server. The suite generates its own upload data and checks the contents after resuming.
+* Separate .NET 10 and 11 apps restore their framework packs, then install BirdMessenger from the local build into an isolated cache. Both Debug and Release runs check the active runtime, compare the loaded library with the `net10.0` build, upload a file, cancel a download, reject a stale ETag, resume from disk and compare the bytes.
 
 ## Package checks
 

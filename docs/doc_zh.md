@@ -2,6 +2,12 @@
 
 本文档适用于 BirdMessenger `4.1.0`。HTTP 下载和断点续传的用法见 [TusDownloadAsync](#tusdownloadasync)。
 
+### 框架兼容性
+
+NuGet 包提供 `netstandard2.0`、`net5.0`、`net6.0`、`net7.0`、`net8.0` 和 `net10.0` 六个目标框架的程序集。在 .NET 11 项目中，NuGet 会自动选择 `net10.0` 程序集。手动加载符号时也请选择 `lib/net10.0/BirdMessenger.pdb`。
+
+上传和下载测试在 .NET 6、8、10、11 上运行。发布前还会分别在 .NET 10 和 11 应用中安装本地 NuGet 包，验证 Debug 和 Release 配置下的上传、下载取消和断点续传。
+
 ### 调试 BirdMessenger 源码
 
 在调试器中添加 NuGet 符号服务器 `https://symbols.nuget.org/download/symbols` 并启用 Source Link。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。

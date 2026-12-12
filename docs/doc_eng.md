@@ -2,6 +2,12 @@
 
 This guide covers BirdMessenger `4.1.0`. For resumable HTTP downloads, see [TusDownloadAsync](#tusdownloadasync).
 
+## Framework compatibility
+
+The package includes assemblies for `netstandard2.0`, `net5.0`, `net6.0`, `net7.0`, `net8.0` and `net10.0`. NuGet selects the `net10.0` assembly for .NET 11 applications. If you load symbols manually for a .NET 11 app, use `lib/net10.0/BirdMessenger.pdb` from the matching symbol package.
+
+The transfer tests run on .NET 6, 8, 10 and 11. Before publishing, separate .NET 10 and 11 apps install the local NuGet package and verify uploads, download cancellation and resumption in both Debug and Release.
+
 ## Source debugging
 
 Enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. In `4.1.0`, each portable PDB in the separate `.snupkg` embeds the source. The main `.nupkg` provides XML documentation for IntelliSense. See [debugging the library](nuget.md#debug-the-library).

@@ -4,6 +4,10 @@ A .NET client for resumable tus uploads and HTTP downloads.
 
 [English guide](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_eng.md) · [中文文档](https://github.com/bluetianx/BirdMessenger/blob/master/docs/doc_zh.md) · [Releases](https://github.com/bluetianx/BirdMessenger/releases)
 
+## Framework compatibility
+
+The package targets `netstandard2.0`, `net5.0`, `net6.0`, `net7.0`, `net8.0` and `net10.0`. NuGet selects the `net10.0` assembly for .NET 11 applications. The package is tested in .NET 10 and 11 apps in both Debug and Release.
+
 ## Download a file
 
 Use a URL that supports HTTP GET. To resume a partial download, save its checkpoint from the progress callback and pass it back as `ResumeFrom` with the matching file. Resuming requires a strong ETag and byte ranges.

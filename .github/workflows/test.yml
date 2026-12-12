@@ -22,6 +22,7 @@ jobs:
             6.0.x
             8.0.x
             10.0.x
+            11.0.x
       - name: Run transfer tests and verify the local NuGet package
         run: |
           version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)

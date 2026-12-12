@@ -23,6 +23,7 @@ public class TusPatchRequestOption:TusRequestOptionBase
     /// <summary>Enable deferred-length handling for streams whose length may be unavailable.</summary>
     public bool IsUploadDeferLength { get; set; }
     
+#nullable enable
     /// <summary>An optional callback reporting cumulative bytes sent. Streaming progress can precede server acknowledgement.</summary>
     public Func<UploadProgressEvent,Task>? OnProgressAsync { get; set; }
     

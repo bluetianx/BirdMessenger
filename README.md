@@ -26,6 +26,12 @@ BirdMessenger 中文名为青鸟，相传为西王母的信使。它支持基于
 
 Download files with progress and cancellation. Resume an interrupted download using a saved checkpoint when the server supports byte ranges and strong ETags.
 
+## Framework compatibility
+
+BirdMessenger 4.1.0 ships assemblies for `netstandard2.0`, `net5.0`, `net6.0`, `net7.0`, `net8.0` and `net10.0`. The transfer tests run on .NET 6, 8, 10 and 11. NuGet selects the `net10.0` assembly for .NET 11 applications.
+
+BirdMessenger 4.1.0 保留上述六个目标框架。使用 .NET 11 的项目可直接安装同一个 NuGet 包，NuGet 会自动选择 `net10.0` 程序集。完整验证步骤见[发布指南](docs/publishing.md#local-verification-and-ci)。
+
 ## Install
 
 This branch targets **4.1.0**. Check [NuGet](https://www.nuget.org/packages/BirdMessenger) for published versions. The commands below install the latest stable package.
