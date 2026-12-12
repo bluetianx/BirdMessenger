@@ -38,6 +38,8 @@ cd "$out/consumer"
 dotnet add package BirdMessenger --source "$packages" --version "$version"
 echo 'Console.WriteLine(typeof(BirdMessenger.TusClient).Assembly.FullName);' > Program.cs
 dotnet run --no-restore
-cmp bin/Debug/net10.0/BirdMessenger.pdb "$out/bin/BirdMessenger/release_net10.0/BirdMessenger.pdb"
+test ! -e bin/Debug/net10.0/BirdMessenger.pdb
+lower=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
+cmp "$NUGET_PACKAGES/birdmessenger/$lower/lib/net10.0/BirdMessenger.xml" "$out/bin/BirdMessenger/release_net10.0/BirdMessenger.xml"
 dotnet build -c Release --no-restore
 test ! -e bin/Release/net10.0/BirdMessenger.pdb

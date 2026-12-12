@@ -24,12 +24,14 @@ static async Task DownloadAsync(HttpClient client, Uri url, string path, Cancell
 
 ## Debug the library
 
-When you reference this package directly in an SDK-style app, a Debug build copies the matching portable PDB next to BirdMessenger.dll by default. The PDB includes source files and Source Link information for the exact release commit. You can step into library code without cloning the repository.
+The main package includes the library and XML documentation for IntelliSense. The separate symbol package contains portable PDBs with embedded source files and Source Link information for the exact release commit.
+
+Add `https://symbols.nuget.org/download/symbols` to your debugger's symbol sources. The debugger can then download the matching PDB on demand.
 
 * **Visual Studio** · Disable **Just My Code** and enable **Source Link support** in debugging options. Step into a BirdMessenger call with F11.
 * **Rider** · Enable **External source debug** in the debugger settings. Use **Step Into**.
-* If symbols are missing, enable the [NuGet symbol server](https://symbols.nuget.org/download/symbols) or point the debugger to the PDB next to the selected DLL in the NuGet package cache.
+* **Offline debugging** · Download the matching `.snupkg` from the package version page on NuGet.org. Extract it as a ZIP and add the `lib/<framework>` directory matching the loaded DLL to the debugger's symbol paths.
 
-The library uses Release optimizations. Some locals and lines may be optimized away. Set `CopyDebugSymbolFilesFromPackages` to `false` in the consuming project to opt out of automatic symbol copying.
+The library uses Release optimizations. Some locals and lines may be optimized away.
 
-**中文** · 直接引用此包的 SDK 风格应用在 Debug 构建时默认复制匹配的 PDB。符号中已嵌入源码，调试时无需克隆仓库。Visual Studio 可关闭“仅我的代码”，在调用处按 F11 单步进入。Rider 请启用外部源码调试。
+**中文** · 主包提供 IntelliSense 文档。需要调试时，请启用 NuGet 符号服务器，按需加载独立符号包中包含源码的 PDB。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。

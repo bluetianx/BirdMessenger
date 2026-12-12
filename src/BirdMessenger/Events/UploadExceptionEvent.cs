@@ -3,25 +3,24 @@ using System.Net.Http;
 
 namespace BirdMessenger.Events;
 
+/// <summary>Provides the exception and HTTP messages available when a upload fails.</summary>
 public class UploadExceptionEvent:UploadEvent
 {
+    /// <summary>Creates an error notification for the upload.</summary>
+    /// <param name="tusRequestOption">The options supplied for the upload.</param>
+    /// <param name="exception">The transfer error.</param>
     public UploadExceptionEvent(TusRequestOptionBase tusRequestOption,Exception exception) : base(tusRequestOption)
     {
         Exception = exception;
     }
-    /// <summary>
-    /// origin http response
-    /// </summary>
+
+    /// <summary>The server response, if one was received.</summary>
     public HttpResponseMessage OriginResponseMessage { get; set; }
     
     
-    /// <summary>
-    /// origin HttpRequestMessage
-    /// </summary>
+    /// <summary>The request associated with the failure, if available.</summary>
     public HttpRequestMessage OriginHttpRequestMessage { get; set; }
     
-    /// <summary>
-    /// exception arose while uploading 
-    /// </summary>
+    /// <summary>The error that interrupted the upload.</summary>
     public Exception Exception { get; }
 }

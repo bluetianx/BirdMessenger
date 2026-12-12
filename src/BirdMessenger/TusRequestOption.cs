@@ -4,11 +4,10 @@ using BirdMessenger.Infrastructure;
 
 namespace BirdMessenger
 {
-    /// <summary>
-    /// config http request while request tus server
-    /// </summary>
+    /// <summary>Legacy HTTP header and streaming settings. New uploads use <see cref="TusPatchRequestOption"/>.</summary>
     public class TusRequestOption
     {
+        /// <summary>Initializes header storage and the reserved header names.</summary>
         public TusRequestOption()
         {
             HttpHeader = new Dictionary<string, string>();
@@ -23,20 +22,13 @@ namespace BirdMessenger
             TusReservedWords.Add("Tus-Resumable".ToLower());
             TusReservedWords.Add("Upload-Concat".ToLower());
         }
-        /// <summary>
-        /// add additional http header
-        /// </summary>
+
+        /// <summary>Additional request headers. Protocol-reserved names are excluded.</summary>
         public Dictionary<string,string> HttpHeader { get; }
 
-        /// <summary>
-        /// Gets or sets a value that indicates whether upload file with streaming,upload file with streaming is efficient, default value is false,
-        /// </summary>
+        /// <summary>Indicates whether to use streaming. The default is false.</summary>
         public bool UploadWithStreaming { get; set; }
 
-        /// <summary>
-        /// 
-        /// </summary>
-        /// <returns></returns>
         internal void Validate()
         {
             if (HttpHeader is not null)

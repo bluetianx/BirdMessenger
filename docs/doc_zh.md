@@ -4,7 +4,9 @@
 
 ### 调试 BirdMessenger 源码
 
-使用 `4.1.0-beta` 时，在调试器中添加 NuGet 符号服务器 `https://symbols.nuget.org/download/symbols` 并启用 Source Link。从该版本之后的新包开始，直接引用包的 SDK 风格应用默认在 Debug 构建时将包含源码的 PDB 复制到 DLL 旁边。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。详见[调试说明](nuget.md#debug-the-library)。
+在调试器中添加 NuGet 符号服务器 `https://symbols.nuget.org/download/symbols` 并启用 Source Link。Visual Studio 可关闭“仅我的代码”后按 F11 进入调用，Rider 可启用外部源码调试。
+
+`4.1.0-beta` 通过 Source Link 从 GitHub 获取源码。从下一个版本开始，主包 `.nupkg` 随 DLL 提供 IntelliSense 使用的 XML 文档，独立符号包 `.snupkg` 中的 PDB 嵌入源码。需要离线调试时，提前下载对应版本的符号包，按 ZIP 格式解压并将调试器的符号路径指向与实际加载的 DLL 匹配的 `lib/<目标框架>` 目录。详见[调试说明](nuget.md#debug-the-library)。
 
 ### 简单使用
 

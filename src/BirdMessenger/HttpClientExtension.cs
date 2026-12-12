@@ -11,14 +11,17 @@ using BirdMessenger.Internal;
 
 namespace BirdMessenger;
 
+/// <summary>Sends tus upload requests and downloads HTTP resources with an existing HTTP client.</summary>
 public static class HttpClientExtension
 {
-    /// <summary>
-    /// create a url for file upload
-    /// </summary>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
+    /// <summary>Creates a tus upload resource with a POST request.</summary>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The creation endpoint, file metadata and upload length or deferred-length flag.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The upload URL to use for subsequent HEAD, PATCH and DELETE requests.</returns>
+    /// <exception cref="ArgumentException">The options or endpoint are missing, the length is negative, or a positive length is marked as deferred.</exception>
+    /// <exception cref="Infrastructure.TusException">The server rejected creation or returned an invalid upload location or protocol header.</exception>
+    /// <exception cref="OperationCanceledException">The request was canceled.</exception>
     public static async Task<TusCreateResponse> TusCreateAsync(this HttpClient httpClient,TusCreateRequestOption reqOption,
         CancellationToken ct = default)
     {
@@ -108,14 +111,14 @@ public static class HttpClientExtension
         return tusCreateResponse;
     }
 
-    /// <summary>
-    /// tus Head request For getting upload-offset
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    /// <exception cref="ArgumentException"></exception>
+    /// <summary>Queries a tus upload to find the next byte the server expects.</summary>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The upload URL returned by the creation request and any additional headers.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The server offset and the declared upload length, or a negative length if unknown.</returns>
+    /// <exception cref="ArgumentNullException">The options or upload URL are missing.</exception>
+    /// <exception cref="Infrastructure.TusException">The server rejected the HEAD request or omitted a required header.</exception>
+    /// <exception cref="OperationCanceledException">The request was canceled.</exception>
     public static async Task<TusHeadResponse> TusHeadAsync(this HttpClient httpClient,
         TusHeadRequestOption reqOption, CancellationToken ct = default)
     {
@@ -164,13 +167,6 @@ public static class HttpClientExtension
         return tusResp;
     }
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
     private static async Task<TusPatchResponse> TusPatchWithChunkAsync(HttpClient httpClient,TusPatchRequestOption reqOption, CancellationToken ct = default)
     {
         long totalSize = reqOption.Stream.Length;
@@ -292,14 +288,17 @@ public static class HttpClientExtension
         return tusPatchResponse;
     }
 
-    /// <summary>
-    /// resume upload file
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    /// <exception cref="ArgumentNullException"></exception>
+    /// <summary>Continues a tus upload from the server offset using a stream or a sequence of chunks.</summary>
+    /// <remarks>
+    /// Register <see cref="TusPatchRequestOption.OnFailedAsync"/> to observe transfer failures. A returned
+    /// response can describe an incomplete upload.
+    /// </remarks>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The upload URL, input stream, transfer mode and progress or failure callbacks.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The reported byte count, which can be partial after an interruption. Use HEAD to verify the server offset.</returns>
+    /// <exception cref="ArgumentNullException">The options, upload URL or input stream are missing.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The buffer size must fit a positive Int32 and the transfer mode must be Stream or Chunk.</exception>
     public static async Task<TusPatchResponse> TusPatchAsync(this HttpClient httpClient,TusPatchRequestOption reqOption, CancellationToken ct = default)
     {
         if (reqOption is null)
@@ -359,13 +358,7 @@ public static class HttpClientExtension
         return tusPatchResponse;
     }
     
-    /// <summary>
-     /// resume upload file with defer length (Chunk)
-     /// </summary>
-     /// <param name="httpClient"></param>
-     /// <param name="reqOption"></param>
-     /// <param name="ct"></param>
-     /// <returns></returns>
+    // The input may have no length, so declare it when the end of the stream is reached.
      private static async Task<TusPatchResponse> TusPatchDeferLengthWithChunkAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
     {
         // Try to get total size, but handle streams where Length is not available
@@ -521,13 +514,7 @@ public static class HttpClientExtension
         return tusPatchResponse;
     }
 
-    /// <summary>
-    /// resume upload file with defer length (Stream)
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
+    // The input may have no length, so declare it when the end of the stream is reached.
     private static async Task<TusPatchResponse> TusPatchDeferLengthWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption, CancellationToken ct)
     {
         // Try to get total size, but handle streams where Length is not available
@@ -678,10 +665,7 @@ public static class HttpClientExtension
         return tusPatchResponse;
     }
 
-    /// <summary>
-    /// Sends a final PATCH request to set Upload-Length for deferred uploads.
-    /// According to TUS spec: "the Client MUST set the Upload-Length header in the next PATCH request, once the length is known"
-    /// </summary>
+    // Declare the final length with an empty PATCH once the stream has ended.
     private static async Task<HttpResponseMessage> SendFinalDeferredLengthPatchAsync(
         HttpClient httpClient,
         TusPatchRequestOption reqOption,
@@ -713,13 +697,6 @@ public static class HttpClientExtension
     }
 
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
     private static async Task<TusPatchResponse> TusPatchWithStreamingAsync(HttpClient httpClient, TusPatchRequestOption reqOption,
         CancellationToken ct)
     {
@@ -837,12 +814,14 @@ public static class HttpClientExtension
         return tusPatchResponse;
     }
 
-    /// <summary>
-    /// getting tusServer Info
-    /// </summary>
-    /// <param name="requestOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
+    /// <summary>Queries the server for the tus versions and extensions it supports.</summary>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The tus server endpoint and any additional headers.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The supported protocol versions and extension names.</returns>
+    /// <exception cref="ArgumentNullException">The options or server endpoint are missing.</exception>
+    /// <exception cref="Infrastructure.TusException">The server rejected OPTIONS or omitted a required protocol header.</exception>
+    /// <exception cref="OperationCanceledException">The request was canceled.</exception>
     public static async Task<TusOptionResponse> TusOptionAsync(this HttpClient httpClient,TusOptionRequestOption reqOption, CancellationToken ct)
     {
         if (reqOption is null)
@@ -891,14 +870,14 @@ public static class HttpClientExtension
     }
 
 
-    /// <summary>
-    /// delete  file
-    /// </summary>
-    /// <param name="httpClient"></param>
-    /// <param name="reqOption"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    /// <exception cref="ArgumentNullException"></exception>
+    /// <summary>Deletes a tus upload on a server that supports the termination extension.</summary>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The upload URL to delete and any additional headers.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The server response to the DELETE request.</returns>
+    /// <exception cref="ArgumentNullException">The options or upload URL are missing.</exception>
+    /// <exception cref="Infrastructure.TusException">The server rejected deletion or omitted a required protocol header.</exception>
+    /// <exception cref="OperationCanceledException">The request was canceled.</exception>
     public static async Task<TusDeleteResponse> TusDeleteAsync(this HttpClient httpClient, TusDeleteRequestOption reqOption, CancellationToken ct)
     {
         if (reqOption is null)
@@ -939,11 +918,21 @@ public static class HttpClientExtension
         return tusResp;
     }
 
-    /// <summary>
-    /// Download into an empty stream or append a verified suffix using ResumeFrom.
-    /// The caller owns the output stream and must dispose the returned response.
-    /// Errors propagate even when OnFailedAsync is set.
-    /// </summary>
+    /// <summary>Downloads a file using HTTP GET, optionally resuming a verified partial download.</summary>
+    /// <remarks>
+    /// Resuming requires the original file prefix, a matching strong ETag and a single HTTP 206 response
+    /// covering the remaining range. Transfer errors propagate after the failure callback.
+    /// </remarks>
+    /// <param name="httpClient">The HTTP client used to send the request.</param>
+    /// <param name="reqOption">The download URL, caller-owned output stream and optional checkpoint for that stream.</param>
+    /// <param name="ct">A token that requests cancellation of the operation.</param>
+    /// <returns>The final byte counts and HTTP messages. Dispose the response and close the output stream separately.</returns>
+    /// <exception cref="ArgumentNullException">A required client, option, URI or output stream is missing.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The download buffer size must fit a positive Int32.</exception>
+    /// <exception cref="ArgumentException">The stream, URL, request headers or checkpoint are incompatible.</exception>
+    /// <exception cref="Infrastructure.TusException">The response status, byte range or strong ETag failed validation.</exception>
+    /// <exception cref="System.IO.IOException">The stream failed or the transfer ended before the expected length.</exception>
+    /// <exception cref="OperationCanceledException">The download was canceled.</exception>
     public static Task<TusDownloadResponse> TusDownloadAsync(this HttpClient httpClient,
         TusDownloadRequestOption reqOption, CancellationToken ct = default)
         => DownloadTransfer.RunAsync(httpClient, reqOption, ct);

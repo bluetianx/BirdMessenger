@@ -18,16 +18,25 @@ if ((string?)metadata.Element(ns + "id") != "BirdMessenger" ||
     (string?)metadata.Element(ns + "repository")?.Attribute("commit") != args[2])
     throw new InvalidDataException("Unexpected package ID, version or source commit.");
 
+if (main.Entries.Any(e => e.Name.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase) ||
+                          e.Name.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)))
+    throw new InvalidDataException("Keep debug symbols and MSBuild targets out of the main package.");
+
 var frameworks = XDocument.Load("src/BirdMessenger/BirdMessenger.csproj")
     .Descendants("TargetFrameworks").Single().Value.Split(';');
 foreach (var tfm in frameworks)
 {
     var name = $"lib/{tfm}/BirdMessenger";
     using var dll = Read(main, name + ".dll");
-    using var pdb = Read(main, name + ".pdb");
-    using var serverPdb = Read(symbols, name + ".pdb");
-    if (!pdb.ToArray().SequenceEqual(serverPdb.ToArray()))
-        throw new InvalidDataException($"Different symbols for {tfm}.");
+    using var pdb = Read(symbols, name + ".pdb");
+    using var xml = Read(main, name + ".xml");
+    var api = XDocument.Load(xml).Root!;
+    var members = api.Element("members")!.Elements("member").ToArray();
+    if ((string?)api.Element("assembly")?.Element("name") != "BirdMessenger" ||
+        !members.Any(m => ((string?)m.Attribute("name"))?.StartsWith(
+            "M:BirdMessenger.HttpClientExtension.TusDownloadAsync(", StringComparison.Ordinal) == true) ||
+        members.Any(m => string.IsNullOrWhiteSpace((string?)m.Element("summary"))))
+        throw new InvalidDataException($"Missing or incomplete IntelliSense documentation for {tfm}.");
 
     using var pe = new PEReader(dll);
     if (!pe.TryOpenAssociatedPortablePdb(name + ".dll", _ => pdb, out var provider, out _) || provider is null)
@@ -63,7 +72,7 @@ foreach (var tfm in frameworks)
             count++;
         }
         if (count == 0) throw new InvalidDataException($"No source documents for {tfm}.");
-        Console.WriteLine($"{tfm}: matching DLL, PDB, Source Link and {count} embedded source files.");
+        Console.WriteLine($"{tfm}: {members.Length} documented APIs, matching DLL, symbol package, Source Link and {count} embedded source files.");
     }
 }
 

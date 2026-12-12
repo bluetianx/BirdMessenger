@@ -21,10 +21,12 @@
         <PublishRepositoryUrl>true</PublishRepositoryUrl>
         <DebugType>portable</DebugType>
         <EmbedAllSources>true</EmbedAllSources>
-        <!-- Ship the same symbols locally and on NuGet's symbol server. -->
-        <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
         <IncludeSymbols>true</IncludeSymbols>
         <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <WarningsAsErrors>$(WarningsAsErrors);CS1570;CS1571;CS1572;CS1573;CS1574;CS1587;CS1591</WarningsAsErrors>
+        <EnablePackageValidation>true</EnablePackageValidation>
+        <PackageValidationBaselineVersion>4.0.0</PackageValidationBaselineVersion>
         <LangVersion>latest</LangVersion>
     </PropertyGroup>
 
@@ -41,7 +43,6 @@
     </ItemGroup>
 
     <ItemGroup>
-      <None Include="build/BirdMessenger.targets" Pack="true" PackagePath="build/" />
       <None Include="../../docs/nuget.md" Pack="true" PackagePath="README.md" />
       <Content Include="..\..\docs\img\logo.png" Pack="true" PackagePath="\">
         <Link>logo.png</Link>

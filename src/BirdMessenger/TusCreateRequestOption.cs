@@ -3,27 +3,19 @@ using BirdMessenger.Collections;
 
 namespace BirdMessenger;
 
+/// <summary>Specifies the resource to create on the tus server.</summary>
 public class TusCreateRequestOption:TusRequestOptionBase
 {
-    /// <summary>
-    /// tus server address
-    /// </summary>
+    /// <summary>The server URL that accepts upload creation requests.</summary>
     public Uri Endpoint { get; set; }
     
-    /// <summary>
-    /// indicates the size of the entire upload in bytes
-    /// </summary>
+    /// <summary>The total number of bytes to upload. Set this to zero when deferring the length.</summary>
     public long UploadLength { get; set; }
     
-    /// <summary>
-    /// indicates that the size of the upload is not known currently and will be transferred later
-    /// 
-    /// </summary>
+    /// <summary>Set to true to send Upload-Defer-Length and declare the size later in a PATCH request.</summary>
     public bool IsUploadDeferLength { get; set; }
 
-    /// <summary>
-    /// 
-    /// </summary>
+    /// <summary>Client metadata to send in Upload-Metadata. Supply plain text values for Base64 encoding.</summary>
     public MetadataCollection Metadata = new MetadataCollection();
     
 }

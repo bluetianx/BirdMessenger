@@ -217,7 +217,7 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
 
 Development is done on `master`. See [debugging the library](docs/nuget.md#debug-the-library) and the [release checklist](docs/publishing.md).
 
-Starting with the next release after `4.1.0-beta`, the package includes portable symbols and embedded source. For `4.1.0-beta`, load symbols from the [NuGet symbol server](https://symbols.nuget.org/download/symbols) and enable Source Link.
+The next release after `4.1.0-beta` ships XML documentation for IntelliSense with the DLLs. The separate symbol package includes portable PDBs with embedded source and Source Link. For `4.1.0-beta`, use the NuGet symbol server and Source Link to fetch the source from GitHub.
 
 ## Support and Sponsorship
 

@@ -8,21 +8,22 @@ using BirdMessenger.Infrastructure;
 
 namespace BirdMessenger;
 
+/// <summary>Common request settings for tus operations and HTTP downloads.</summary>
 public abstract class TusRequestOptionBase
 {
+    /// <summary>Initializes the request with an empty collection of custom headers.</summary>
     public TusRequestOptionBase()
     {
         HttpHeaders = new Dictionary<string, string>();
     }
 
     /// <summary>
-    /// invoke before sending http request to server
+    /// An optional callback awaited before sending each request, including the HEAD request that precedes an
+    /// upload.
     /// </summary>
     public Func<PreSendRequestEvent,Task>? OnPreSendRequestAsync { get; set; }
 
-    /// <summary>
-    /// add additional http headers
-    /// </summary>
+    /// <summary>Extra headers such as authorization. Names reserved by the tus protocol are rejected.</summary>
     public Dictionary<string,string> HttpHeaders { get; }
 
     internal readonly TusVersion TusVersion = TusVersion.V1_0_0;
@@ -41,10 +42,6 @@ public abstract class TusRequestOptionBase
     }
 
 
-    /// <summary>
-    ///
-    /// </summary>
-    /// <returns></returns>
     private void ValidateHttpHeaders()
     {
         if (HttpHeaders is not null)

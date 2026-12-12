@@ -2,21 +2,16 @@ using System.Net.Http;
 
 namespace BirdMessenger.Abstractions;
 
+/// <summary>Provides access to the underlying HTTP exchange and the negotiated tus version.</summary>
 public abstract class TusResponseBase
 {
-    /// <summary>
-    /// origin http response
-    /// </summary>
+    /// <summary>The HTTP response, when one was received.</summary>
     public HttpResponseMessage OriginResponseMessage { get; set; }
     
     
-    /// <summary>
-    /// origin HttpRequestMessage
-    /// </summary>
+    /// <summary>The HTTP request associated with the operation, when available.</summary>
     public HttpRequestMessage OriginHttpRequestMessage { get; set; }
     
-    /// <summary>
-    /// tus version from server
-    /// </summary>
+    /// <summary>The tus version reported by the server, or <see cref="TusVersion.Unknown"/> when unavailable.</summary>
     public TusVersion TusResumableVersion { get; set; }
 }

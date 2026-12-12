@@ -4,7 +4,7 @@ For HTTP downloads, install `BirdMessenger` version `4.1.0-beta` and jump to [Tu
 
 ## Source debugging
 
-For `4.1.0-beta`, enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. Later releases include source and portable symbols in the package. See [debugging the library](nuget.md#debug-the-library).
+Enable Source Link and the NuGet symbol server at `https://symbols.nuget.org/download/symbols`. For `4.1.0-beta`, the debugger retrieves source files from GitHub. Starting with the next release, each portable PDB in the separate `.snupkg` embeds the source. The main `.nupkg` provides XML documentation for IntelliSense. See [debugging the library](nuget.md#debug-the-library).
 
 ## Getting started
 

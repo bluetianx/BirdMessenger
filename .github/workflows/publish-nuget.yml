@@ -23,6 +23,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            6.0.x
+            10.0.x
       - name: Check tag and prerelease status
         id: version
         env:
@@ -30,7 +35,10 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            version="0.0.0-ci.$GITHUB_RUN_ID"
+            # Keep the assembly version comparable to the last stable package.
+            project_version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)
+            [[ "$project_version" =~ ^([0-9]+[.][0-9]+[.][0-9]+)([-+].*)?$ ]]
+            version="${BASH_REMATCH[1]}-ci.$GITHUB_RUN_ID"
           else
             [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
             [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
@@ -50,12 +58,7 @@ jobs:
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: |
-            6.0.x
-            10.0.x
-      - name: Build, run the full test suite and verify source-level debugging
+      - name: Check API compatibility, tests, IntelliSense and debug symbols
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: bash eng/build-release.sh "$VERSION" "$RUNNER_TEMP/bird"

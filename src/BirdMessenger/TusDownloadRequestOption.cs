@@ -6,25 +6,27 @@ using BirdMessenger.Events;
 
 namespace BirdMessenger;
 
+/// <summary>Specifies the HTTP resource, destination and optional resume checkpoint for a download.</summary>
 public class TusDownloadRequestOption : TusRequestOptionBase
 {
-    /// <summary>URL of a file that can be retrieved via HTTP GET.</summary>
+    /// <summary>The HTTP GET URL. A relative URL requires a base address on the HTTP client.</summary>
     public Uri FileLocation { get; set; } = null!;
 
-    /// <summary>Caller-owned writable stream. A seekable stream must be empty for a fresh download.</summary>
+    /// <summary>The writable stream owned by the caller. For a new download, a seekable stream must be empty.</summary>
     public Stream OutputStream { get; set; } = null!;
 
-    /// <summary>To resume, reopen the original partial file and supply its matching checkpoint.</summary>
+    /// <summary>The checkpoint for the original file prefix. Resume requires a seekable stream of exactly the saved length.</summary>
     public TusDownloadCheckpoint? ResumeFrom { get; set; }
 
-    /// <summary>Maximum number of bytes to read at once. Defaults to 1 MiB.</summary>
+    /// <summary>The maximum number of bytes read at once, from 1 through Int32.MaxValue. The default is 1 MiB.</summary>
     public uint DownloadBufferSize = 1 * 1024 * 1024;
 
-    /// <summary>Invoked after a successful write. Save the checkpoint with the matching output bytes.</summary>
+    /// <summary>An optional callback awaited after each write. Flush the partial file before persisting a checkpoint.</summary>
     public Func<DownloadProgressEvent, Task>? OnProgressAsync { get; set; }
 
+    /// <summary>An optional callback awaited once all bytes have been written and the final length has been checked.</summary>
     public Func<DownloadCompletedEvent, Task>? OnCompletedAsync { get; set; }
 
-    /// <summary>Notifies transfer errors before they propagate. Caller cancellation skips this callback.</summary>
+    /// <summary>An optional callback invoked before a transfer error propagates. Caller cancellation skips this callback.</summary>
     public Func<DownloadExceptionEvent, Task>? OnFailedAsync { get; set; }
 }
