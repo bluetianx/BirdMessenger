@@ -28,6 +28,9 @@ samples/testDotNetSite/tusfiles
 BirdMessenger.sln.DotSettings.user
 packages
 .claude
-.github
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/publish-nuget.yml
 openspec
 .opencode

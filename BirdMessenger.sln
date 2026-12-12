@@ -26,7 +26,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "demo2", "samples\demo2\demo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "demo3", "samples\demo3\demo3.csproj", "{F7A5F626-97EC-4A0A-BC88-35448CB312C9}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestDotNetSite", "samples\TestDotNetSite\TestDotNetSite.csproj", "{B039DBBA-B8E5-4CD6-B3C1-1341AC80D26F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestDotNetSite", "samples\testDotNetSite\testDotNetSite.csproj", "{B039DBBA-B8E5-4CD6-B3C1-1341AC80D26F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

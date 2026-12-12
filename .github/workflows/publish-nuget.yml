@@ -1,0 +1,126 @@
+name: Publish BirdMessenger to NuGet
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: # Rehearse the build and OIDC login from master, without pushing.
+
+permissions: {}
+concurrency:
+  group: nuget-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'bluetianx/BirdMessenger' && (github.event_name == 'release' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check tag and prerelease status
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version="0.0.0-ci.$GITHUB_RUN_ID"
+          else
+            [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
+            [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+            number='(0|[1-9][0-9]*)'
+            suffix='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)'
+            pattern="^v$number[.]$number[.]$number(-$suffix([.]$suffix)*)?$"
+            if [[ ! "$RELEASE_TAG" =~ $pattern ]]; then
+              echo "::error::Expected a version tag such as v4.1.0 or v4.1.0-beta.2"
+              exit 1
+            fi
+            version="${RELEASE_TAG#v}"
+            expected=false
+            if [[ "$version" == *-* ]]; then expected=true; fi
+            if [[ "$PRERELEASE" != "$expected" ]]; then
+              echo "::error::The release prerelease flag must match the tag suffix."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            6.0.x
+            10.0.x
+      - name: Build, run the full test suite and verify source-level debugging
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash eng/build-release.sh "$VERSION" "$RUNNER_TEMP/bird"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-packages
+          path: |
+            ${{ runner.temp }}/bird/package/release/BirdMessenger.*.nupkg
+            ${{ runner.temp }}/bird/package/release/BirdMessenger.*.snupkg
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: nuget
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+      - name: Check release files
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          test -s "BirdMessenger.$VERSION.nupkg"
+          test -s "BirdMessenger.$VERSION.snupkg"
+      - name: Exchange GitHub OIDC identity for a temporary NuGet key
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Verify trusted publishing login
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: test -n "$NUGET_API_KEY"
+      - name: Push the package and symbols
+        if: github.event_name == 'release' && github.event.action == 'published' && github.ref_type == 'tag'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          options=(--api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate)
+          dotnet nuget push "BirdMessenger.$VERSION.nupkg" --no-symbols "${options[@]}"
+          dotnet nuget push "BirdMessenger.$VERSION.snupkg" "${options[@]}"
+
+  verify:
+    needs: [build, publish]
+    if: github.event_name == 'release' && github.event.action == 'published' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+          path: packages
+      - name: Check public NuGet downloads against the tested files
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash eng/verify-published.sh "$VERSION" packages
