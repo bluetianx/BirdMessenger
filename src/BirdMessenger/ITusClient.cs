@@ -23,7 +23,7 @@ namespace BirdMessenger
         /// <param name="ct">A token that requests cancellation of the operation.</param>
         /// <returns>The server offset and the declared upload length, or a negative length if unknown.</returns>
         /// <exception cref="ArgumentNullException">The options or upload URL are missing.</exception>
-        /// <exception cref="Infrastructure.TusException">The server rejected the HEAD request or omitted a required header.</exception>
+        /// <exception cref="Infrastructure.TusException">The server rejected the HEAD request, omitted a required header or returned an out-of-range offset.</exception>
         /// <exception cref="OperationCanceledException">The request was canceled.</exception>
         Task<TusHeadResponse> TusHeadAsync(TusHeadRequestOption reqOption, CancellationToken ct = default);
 

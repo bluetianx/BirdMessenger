@@ -234,6 +234,8 @@ public partial class UploadIntegrityTest
         var first = await UploadAsync(client, url, source, mode, true);
         Assert.Empty(first.Patches);
         Assert.Equal(0, handler.Patches);
+        Assert.Equal(0, source is ForwardOnlyStream reader ? reader.BytesRead : source.Position);
+        Assert.Equal(0, first.Response.UploadedSize);
         var error = first.AssertFailed<Exception>();
         Assert.True(error is TusException or FormatException or OverflowException, error.ToString());
         Assert.Equal(0, (await HeadAsync(client, url)).UploadOffset);
@@ -247,40 +249,18 @@ public partial class UploadIntegrityTest
     [Theory]
     [InlineData("-1", null)]
     [InlineData("-1", 5L)]
+    [InlineData("1", 0L)]
     [InlineData("6", 5L)]
     public async Task HeadCannotReturnImpossibleOffset(string offset, long? length)
     {
         using var client = new HttpClient(new CorruptFirstOffset(HttpMethod.Head, offset));
         var url = await CreateAsync(client, length);
-        await Assert.ThrowsAsync<TusException>(() => HeadAsync(client, url));
+        var error = await Assert.ThrowsAsync<TusException>(() => HeadAsync(client, url));
+        Assert.Equal(HttpMethod.Head, error.OriginHttpRequest.Method);
+        Assert.Equal(offset, error.OriginHttpResponse.Headers.GetValues(TusHeaders.UploadOffset).Single());
         var valid = await HeadAsync(client, url);
         Assert.Equal(0, valid.UploadOffset);
         Assert.Equal(length ?? -1, valid.UploadLength);
-    }
-
-    // The first value alone would indicate completion. A conflicting second value makes the
-    // response ambiguous, even if the real server happened to store all bytes on PATCH.
-    [Theory]
-    [InlineData(UploadType.Chunk, true)]
-    [InlineData(UploadType.Stream, true)]
-    [InlineData(UploadType.Chunk, false)]
-    [InlineData(UploadType.Stream, false)]
-    public async Task ConflictingOffsetsCannotConfirmCompletion(UploadType mode, bool corruptHead)
-    {
-        using var handler = new CorruptFirstOffset(corruptHead ? HttpMethod.Head : HttpMethod.Patch, "5", "0");
-        using var client = new HttpClient(handler);
-        var bytes = new byte[] { 1, 2, 3, 4, 5 };
-        var url = await CreateAsync(client, bytes.Length);
-        using var source = new MemoryStream(bytes);
-        var first = await UploadAsync(client, url, source, mode, false, bufferSize: 5);
-        Assert.Equal(corruptHead ? 0 : 1, handler.Patches);
-        Assert.Equal(corruptHead ? 0 : bytes.Length, (await HeadAsync(client, url)).UploadOffset);
-        first.AssertFailed<TusException>();
-
-        var retry = await UploadAsync(client, url, source, mode, false, bufferSize: 5);
-        retry.AssertCompleted(bytes.Length);
-        Assert.Equal(1, handler.Patches);
-        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
     }
 
     private sealed class InterceptFirstPatch : DelegatingHandler

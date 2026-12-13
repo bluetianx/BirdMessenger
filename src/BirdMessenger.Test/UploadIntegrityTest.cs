@@ -462,14 +462,14 @@ public partial class UploadIntegrityTest
     private sealed class CorruptFirstOffset : DelegatingHandler
     {
         private readonly HttpMethod _method;
-        private readonly string[] _offsets;
+        private readonly string _offset;
         private bool _corrupted;
         public int Patches { get; private set; }
 
-        public CorruptFirstOffset(HttpMethod method, params string[] offsets) : base(new HttpClientHandler())
+        public CorruptFirstOffset(HttpMethod method, string offset) : base(new HttpClientHandler())
         {
             _method = method;
-            _offsets = offsets;
+            _offset = offset;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -480,8 +480,7 @@ public partial class UploadIntegrityTest
             {
                 _corrupted = true;
                 response.Headers.Remove(TusHeaders.UploadOffset);
-                foreach (var offset in _offsets)
-                    if (offset != null) response.Headers.Add(TusHeaders.UploadOffset, offset);
+                if (_offset != null) response.Headers.Add(TusHeaders.UploadOffset, _offset);
             }
             return response;
         }

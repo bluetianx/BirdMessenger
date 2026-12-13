@@ -117,7 +117,7 @@ public static class HttpClientExtension
     /// <param name="ct">A token that requests cancellation of the operation.</param>
     /// <returns>The server offset and the declared upload length, or a negative length if unknown.</returns>
     /// <exception cref="ArgumentNullException">The options or upload URL are missing.</exception>
-    /// <exception cref="Infrastructure.TusException">The server rejected the HEAD request or omitted a required header.</exception>
+    /// <exception cref="Infrastructure.TusException">The server rejected the HEAD request, omitted a required header or returned an out-of-range offset.</exception>
     /// <exception cref="OperationCanceledException">The request was canceled.</exception>
     public static async Task<TusHeadResponse> TusHeadAsync(this HttpClient httpClient,
         TusHeadRequestOption reqOption, CancellationToken ct = default)
@@ -154,6 +154,11 @@ public static class HttpClientExtension
         {
             uploadLength = -1;
         }
+
+        if (uploadOffset < 0)
+            throw new TusException($"Upload-Offset must be non-negative, but was {uploadOffset}.", httpReqMsg, response);
+        if (uploadLength >= 0 && uploadOffset > uploadLength)
+            throw new TusException($"Upload-Offset {uploadOffset} exceeds Upload-Length {uploadLength}.", httpReqMsg, response);
 
         var tusResp = new TusHeadResponse
         {
