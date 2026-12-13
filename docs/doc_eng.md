@@ -255,13 +255,20 @@ Task<TusHeadResponse> TusHeadAsync(TusHeadRequestOption reqOption, CancellationT
 
 ##### Definition
 
-resume upload file
+Upload a file or resume from the offset confirmed by the server.
 
 ```c#
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
-For a new upload, use `IsUploadDeferLength = true` to send a stream of unknown length. To resume, supply the complete seekable file. The client seeks to the server's `Upload-Offset`. When the server already holds part of the file, the client rejects a non-seekable stream before reading any more bytes to avoid gaps or duplicates.
+For a new upload of unknown length, set `IsUploadDeferLength = true` and supply the complete source from the beginning. Each call to `TusPatchAsync` starts with a `HEAD` request to check the server's progress.
+
+**Choose how to retry based on the source stream.**
+
+- **Seekable stream** (`CanSeek == true`). Reuse the original upload URL and supply the complete file with the same content. The client seeks to the server's confirmed `Upload-Offset`. Matching lengths alone cannot establish that the content is the same.
+- **Non-seekable stream** (`CanSeek == false`). Start from the beginning. After a failure, reopen or regenerate the complete source. If the offset is zero and the upload is incomplete, you can reuse the original URL. If the server has stored part of the file, the client rejects a non-seekable stream. Supply a complete seekable stream to resume, or call `TusCreateAsync` to create a new upload and start over.
+
+> **Never reuse a non-seekable stream after reading from it.** Even when `Upload-Offset` is zero, the client may already have read local bytes. BirdMessenger does not track stream positions across calls. Reusing the stream can upload only the remaining bytes or even report success for an empty file.
 
 A mismatch between the file length and the declared upload length, or an unexpected offset in a PATCH acknowledgement, stops the transfer. Register `OnFailedAsync` to receive transfer errors. A failed transfer can return partial progress. Use `TusHeadAsync` to check the confirmed offset before retrying.
 
@@ -279,7 +286,7 @@ When `HEAD` confirms that the offset equals the declared length, the client pass
 
 | Name                | Type                             | Definition                                                   |
 | ------------------- | -------------------------------- | ------------------------------------------------------------ |
-| Stream              | Stream                           | file stream                                                  |
+| Stream              | Stream                           | Complete source. Non-seekable streams must start at the beginning. Resuming requires a seekable stream. |
 | FileLocation        | Uri                              | file uri                                                     |
 | UploadBufferSize    | uint                             | uploadSize ,default value 1MB                                |
 | UploadType          | UploadType                       | setting upload file with chunk or stream, default value is Stream |

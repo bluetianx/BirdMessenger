@@ -234,13 +234,20 @@ Task<TusHeadResponse> TusHeadAsync(TusHeadRequestOption reqOption, CancellationT
 
 ##### 定义
 
-恢复上传文件
+上传文件或从服务端已确认的位置续传
 
 ```c#
 Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, CancellationToken ct = default)
 ```
 
-首次上传可用 `IsUploadDeferLength = true` 发送长度未知的流。续传时请传入可定位的完整文件流，客户端会按服务端的 `Upload-Offset` 定位。如果服务端已有部分数据，客户端会在读取新数据前拒绝不可定位的流，以免漏传或重复上传。
+首次上传长度未知的流时，设置 `IsUploadDeferLength = true`，并提供从头开始的完整数据源。每次调用 `TusPatchAsync` 时，客户端先发出 `HEAD` 查询服务端进度。
+
+**上传失败后，请根据数据源选择重试方式。**
+
+- **可定位流**（`CanSeek == true`）可以续传。复用原上传 URL，提供与首次上传内容相同的完整文件流。客户端会按服务端确认的 `Upload-Offset` 定位。仅凭长度相同无法判断文件内容是否一致。
+- **不可定位流**（`CanSeek == false`）只用于从头上传。失败后请重新打开或生成完整数据源。如果服务端偏移量为 0 且上传未完成，可以复用原 URL。如果服务端已保存部分数据，客户端会拒绝用不可定位流续传。此时可改用可定位的完整流，或调用 `TusCreateAsync` 创建新上传资源，从头上传。
+
+> **不要复用已经读取过的不可定位流。** 即使 `Upload-Offset` 为 0，客户端也可能已从本地流中读走数据。BirdMessenger 不跨请求记录流的读取位置。复用该流可能只上传剩余内容，甚至将空文件报告为上传成功。
 
 如果本地长度与服务端已声明的总长度不一致，或服务端确认的偏移量与发送的字节数不符，客户端会停止上传。请注册 `OnFailedAsync` 接收传输错误。方法仍可能返回部分进度，重试前可通过 `TusHeadAsync` 查询已确认的偏移量。
 
@@ -254,7 +261,7 @@ Task<TusPatchResponse> TusPatchAsync(TusPatchRequestOption reqOption, Cancellati
 
 | 名称                | 类型                             | 说明                                                         |
 | ------------------- | -------------------------------- | ------------------------------------------------------------ |
-| Stream              | Stream                           | 文件流                                                       |
+| Stream              | Stream                           | 完整数据源。不可定位流必须从头开始，续传需要可定位流         |
 | FileLocation        | Uri                              | 文件 Uri                                                     |
 | UploadBufferSize    | uint                             | 上传大小，默认 1MB                                           |
 | UploadType          | UploadType                       | 使用 Chunk 或 Stream 上传，默认 Stream                       |

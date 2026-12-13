@@ -35,3 +35,4 @@ packages
 !/.github/workflows/test.yml
 openspec
 .opencode
+/docs/internal/

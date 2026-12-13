@@ -11,7 +11,7 @@ using Xunit;
 
 namespace BirdMessenger.Test;
 
-public class UploadIntegrityTest
+public partial class UploadIntegrityTest
 {
     private static async Task<Uri> CreateAsync(HttpClient client, long? length = null)
     {
@@ -124,7 +124,7 @@ public class UploadIntegrityTest
         Assert.Equal(bytes, await client.GetByteArrayAsync(url));
     }
 
-    private sealed class ForwardOnlyStream : MemoryStream
+    private class ForwardOnlyStream : MemoryStream
     {
         public ForwardOnlyStream(byte[] data) : base(data, writable: false) { }
         public long BytesRead => base.Position;
@@ -136,6 +136,77 @@ public class UploadIntegrityTest
             set => throw new NotSupportedException();
         }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    }
+
+    // Chunk has read the first buffer when the hook fires. Stream has not read anything yet.
+    [Theory]
+    [InlineData(UploadType.Chunk, UploadType.Chunk, false, false)]
+    [InlineData(UploadType.Chunk, UploadType.Stream, false, false)]
+    [InlineData(UploadType.Chunk, UploadType.Chunk, false, true)]
+    [InlineData(UploadType.Chunk, UploadType.Stream, false, true)]
+    [InlineData(UploadType.Chunk, UploadType.Chunk, true, false)]
+    [InlineData(UploadType.Chunk, UploadType.Stream, true, false)]
+    [InlineData(UploadType.Stream, UploadType.Chunk, false, false)]
+    [InlineData(UploadType.Stream, UploadType.Stream, false, false)]
+    public async Task FirstPatchFailureRequiresFreshSourceOnlyAfterConsumption(
+        UploadType firstMode, UploadType retryMode, bool reopen, bool newOptions)
+    {
+        using var client = new HttpClient();
+        var url = await CreateAsync(client);
+        var bytes = new byte[] { 1, 2, 3, 4, 5 };
+        using var original = new ForwardOnlyStream(bytes);
+        int patches = 0, completions = 0;
+        var failures = new List<Exception>();
+        TusPatchRequestOption Options() => new()
+        {
+            FileLocation = url, Stream = original, UploadType = firstMode,
+            UploadBufferSize = 2, IsUploadDeferLength = true,
+            OnPreSendRequestAsync = e =>
+            {
+                if (e.HttpRequestMsg.Method == HttpMethod.Patch && ++patches == 1)
+                    throw new IOException("Connection lost before first PATCH");
+                return Task.CompletedTask;
+            },
+            OnCompletedAsync = _ => { completions++; return Task.CompletedTask; },
+            OnFailedAsync = e => { failures.Add(e.Exception); return Task.CompletedTask; }
+        };
+
+        var options = Options();
+        var interrupted = await client.TusPatchAsync(options);
+        Assert.Equal(1, patches);
+        Assert.Equal(firstMode == UploadType.Chunk ? 2 : 0, original.BytesRead);
+        Assert.Equal(0, interrupted.UploadedSize);
+        Assert.Equal(0, completions);
+        Assert.IsType<IOException>(Assert.Single(failures));
+        var head = new TusHeadRequestOption { FileLocation = url };
+        Assert.Equal(0, (await client.TusHeadAsync(head)).UploadOffset);
+
+        failures.Clear();
+        if (newOptions) options = Options();
+        options.UploadType = retryMode;
+        using var fresh = new ForwardOnlyStream(bytes);
+        if (reopen) options.Stream = fresh;
+        if (!reopen && firstMode == UploadType.Chunk)
+        {
+            var rejected = await client.TusPatchAsync(options);
+            // Show the actual stored bytes if a regression silently reports success.
+            if (completions > 0) Assert.Equal(bytes, await client.GetByteArrayAsync(url));
+            Assert.Equal(0, completions);
+            Assert.IsType<TusException>(Assert.Single(failures));
+            Assert.Equal(0, rejected.UploadedSize);
+            Assert.Equal(2, original.BytesRead);
+            Assert.Equal(1, patches);
+            Assert.Equal(0, (await client.TusHeadAsync(head)).UploadOffset);
+
+            failures.Clear();
+            options.Stream = fresh;
+        }
+
+        var completed = await client.TusPatchAsync(options);
+        Assert.Empty(failures);
+        Assert.Equal(1, completions);
+        Assert.Equal(bytes.Length, completed.UploadedSize);
+        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
     }
 
     [Theory]
@@ -342,7 +413,7 @@ public class UploadIntegrityTest
     [InlineData(true)]
     public async Task StreamingUploadRejectsAnOffsetThatDoesNotMatchTheBytesSent(bool deferLength)
     {
-        using var client = new HttpClient(new CorruptFirstPatchOffset("2"));
+        using var client = new HttpClient(new CorruptFirstOffset(HttpMethod.Patch, "2"));
         var url = await CreateAsync(client);
         using var source = deferLength
             ? new ForwardOnlyStream(new byte[] { 1, 2, 3 })
@@ -369,7 +440,7 @@ public class UploadIntegrityTest
     public async Task InvalidPatchAcknowledgementStopsTransferAndFreshHeadAllowsRecovery(
         bool deferLength, int size, string invalidOffset)
     {
-        using var handler = new CorruptFirstPatchOffset(invalidOffset);
+        using var handler = new CorruptFirstOffset(HttpMethod.Patch, invalidOffset);
         using var client = new HttpClient(handler);
         var url = await CreateAsync(client);
         var bytes = new byte[] { 1, 2, 3, 4, 5 }[..size];
@@ -400,20 +471,29 @@ public class UploadIntegrityTest
         Assert.Equal(bytes, await client.GetByteArrayAsync(url));
     }
 
-    private sealed class CorruptFirstPatchOffset : DelegatingHandler
+    private sealed class CorruptFirstOffset : DelegatingHandler
     {
-        private readonly string _offset;
+        private readonly HttpMethod _method;
+        private readonly string[] _offsets;
+        private bool _corrupted;
         public int Patches { get; private set; }
 
-        public CorruptFirstPatchOffset(string offset) : base(new HttpClientHandler()) => _offset = offset;
+        public CorruptFirstOffset(HttpMethod method, params string[] offsets) : base(new HttpClientHandler())
+        {
+            _method = method;
+            _offsets = offsets;
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var response = await base.SendAsync(request, ct);
-            if (request.Method == HttpMethod.Patch && ++Patches == 1)
+            if (request.Method == HttpMethod.Patch) Patches++;
+            if (request.Method == _method && !_corrupted)
             {
+                _corrupted = true;
                 response.Headers.Remove(TusHeaders.UploadOffset);
-                if (_offset != null) response.Headers.Add(TusHeaders.UploadOffset, _offset);
+                foreach (var offset in _offsets)
+                    if (offset != null) response.Headers.Add(TusHeaders.UploadOffset, offset);
             }
             return response;
         }
