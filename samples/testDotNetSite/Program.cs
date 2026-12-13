@@ -17,6 +17,7 @@ app.UseStaticFiles();
 
 app.UseTus(httpContext => httpContext.RequestServices.GetRequiredService<DefaultTusConfiguration>());
 app.MapGet("/files/{fileId}", DownloadFileEndpoint.HandleRoute);
+app.MapGet("/files/{fileId}/sha256", DownloadFileEndpoint.HandleSha256);
 
 app.Run();
 

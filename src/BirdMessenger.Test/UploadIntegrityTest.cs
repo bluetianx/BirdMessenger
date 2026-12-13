@@ -25,6 +25,7 @@ public partial class UploadIntegrityTest
     }
 
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(UploadType.Chunk, 0)]
     [InlineData(UploadType.Chunk, 4)]
     [InlineData(UploadType.Chunk, 5)]
@@ -71,6 +72,7 @@ public partial class UploadIntegrityTest
     }
 
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(false, UploadType.Chunk)]
     [InlineData(true, UploadType.Chunk)]
     [InlineData(false, UploadType.Stream)]

@@ -419,14 +419,15 @@ public partial class UploadIntegrityTest
         Assert.Equal(bytes, await client.GetByteArrayAsync(url));
     }
 
-    // B4 characterizes the current limitation. Callers must preserve file identity across retries.
+    // B4: the client accepts a same-length replacement. The independent server hash detects it.
     [Theory]
     [InlineData(UploadType.Chunk)]
     [InlineData(UploadType.Stream)]
-    public async Task SameLengthReplacementIsCurrentlyUndetectable(UploadType mode)
+    public async Task SameLengthReplacementCompletesButChangesServerSha256(UploadType mode)
     {
         using var client = new HttpClient(new LosePatchResponse(1));
         var original = new byte[] { 1, 2, 3, 4, 5 };
+        var expected = Sha256(original);
         var replacement = new byte[] { 6, 7, 8, 9, 10 };
         var url = await CreateAsync(client, original.Length);
         using var source = new MemoryStream(original);
@@ -438,6 +439,10 @@ public partial class UploadIntegrityTest
         var retry = await UploadAsync(client, url, changed, mode, false);
         retry.AssertCompleted(replacement.Length);
         Assert.Equal(2, Offset(Assert.Single(retry.Patches)));
-        Assert.Equal(new byte[] { 1, 2, 8, 9, 10 }, await client.GetByteArrayAsync(url));
+        var actual = await client.GetStringAsync($"{url}/sha256");
+        Assert.NotEqual(expected, actual);
+        var mixed = new byte[] { 1, 2, 8, 9, 10 };
+        Assert.Equal(Sha256(mixed), actual);
+        Assert.Equal(mixed, await client.GetByteArrayAsync(url));
     }
 }

@@ -27,3 +27,5 @@ jobs:
         run: |
           version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)
           bash eng/build-release.sh "$version" "$RUNNER_TEMP/bird"
+      - name: Verify upload integrity and resume against Go tusd
+        run: bash eng/test-tusd.sh --no-build --artifacts-path "$RUNNER_TEMP/bird"

@@ -15,7 +15,8 @@ namespace BirdMessenger.Test;
 public class HttpClientExtensionTest
 {
     private readonly ITestOutputHelper _testOutputHelper;
-    public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
+    public static readonly Uri TusEndpoint = new(
+        Environment.GetEnvironmentVariable("BIRDMESSENGER_TEST_ENDPOINT") ?? "http://localhost:5094/files");
 
     public HttpClientExtensionTest(ITestOutputHelper testOutputHelper)
     {
@@ -81,7 +82,19 @@ public class HttpClientExtensionTest
         return bytes;
     }
 
+    private static async Task AssertUploadedFileAsync(HttpClient client, Uri url, byte[] expected)
+    {
+        var head = await client.TusHeadAsync(new TusHeadRequestOption { FileLocation = url });
+        Assert.Equal(expected.LongLength, head.UploadOffset);
+        Assert.Equal(expected.LongLength, head.UploadLength);
+
+        var downloaded = await client.GetByteArrayAsync(url);
+        Assert.Equal(expected.Length, downloaded.Length);
+        Assert.True(expected.SequenceEqual(downloaded), "The downloaded bytes differ from the upload source.");
+    }
+
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(UploadType.Stream,1*1024)]
     [InlineData(UploadType.Stream,1*1024*1024)]
     [InlineData(UploadType.Chunk,1*1024)]
@@ -90,7 +103,8 @@ public class HttpClientExtensionTest
     public async Task TestPatchAsync(UploadType uploadOption,uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
+        var bytes = CreateUploadData();
+        using var fileStream = new MemoryStream(bytes, writable: false);
         MetadataCollection metadata = new MetadataCollection();
         metadata["filename"] = "upload.bin";
         TusCreateRequestOption tusCreateRequestOption = new TusCreateRequestOption()
@@ -165,9 +179,11 @@ public class HttpClientExtensionTest
         Assert.Equal(fileStream.Length,tusPatchResp.UploadedSize);
         Assert.True(isIncludedCustomHeader);
         Assert.True(isInvokeHeadMethod);
+        await AssertUploadedFileAsync(httpClient, resp.FileLocation, bytes);
     }
 
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(UploadType.Stream,1*1024)]
     [InlineData(UploadType.Stream,1*1024*1024)]
     [InlineData(UploadType.Chunk,1*1024)]
@@ -231,8 +247,7 @@ public class HttpClientExtensionTest
         Assert.Equal(1, failures);
         Assert.Equal(1, completions);
         Assert.Equal(bytes.Length, resumed.UploadedSize);
-        var downloaded = await client.GetByteArrayAsync(created.FileLocation);
-        Assert.True(bytes.SequenceEqual(downloaded), "The resumed file differs from the original.");
+        await AssertUploadedFileAsync(client, created.FileLocation, bytes);
     }
 
     private static async Task WaitForUploadUnlockAsync(HttpClient httpClient, Uri location)
@@ -376,12 +391,14 @@ public class HttpClientExtensionTest
     }
 
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(UploadType.Chunk, 1 * 1024)]
     [InlineData(UploadType.Chunk, 4 * 1024 * 1024)]
     public async Task TestPatchAsyncWithDeferLength_Chunk(UploadType uploadOption, uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
+        var bytes = CreateUploadData();
+        using var fileStream = new MemoryStream(bytes, writable: false);
         MetadataCollection metadata = new MetadataCollection();
         metadata["filename"] = "upload.bin";
 
@@ -440,15 +457,18 @@ public class HttpClientExtensionTest
         Assert.True(isInvokeOnCompletedAsync);
         Assert.Equal(fileStream.Length, tusPatchResp.UploadedSize);
         Assert.True(isInvokeHeadMethod);
+        await AssertUploadedFileAsync(httpClient, resp.FileLocation, bytes);
     }
 
     [Theory]
+    [Trait("Category", "TusInterop")]
     [InlineData(UploadType.Stream, 1 * 1024)]
     [InlineData(UploadType.Stream, 1 * 1024 * 1024)]
     public async Task TestPatchAsyncWithDeferLength_Stream(UploadType uploadOption, uint bufferSize)
     {
         using var httpClient = new HttpClient();
-        using var fileStream = new MemoryStream(CreateUploadData(), writable: false);
+        var bytes = CreateUploadData();
+        using var fileStream = new MemoryStream(bytes, writable: false);
         MetadataCollection metadata = new MetadataCollection();
         metadata["filename"] = "upload.bin";
 
@@ -507,6 +527,7 @@ public class HttpClientExtensionTest
         Assert.True(isInvokeOnCompletedAsync);
         Assert.Equal(fileStream.Length, tusPatchResp.UploadedSize);
         Assert.True(isInvokeHeadMethod);
+        await AssertUploadedFileAsync(httpClient, resp.FileLocation, bytes);
     }
 
     #endregion

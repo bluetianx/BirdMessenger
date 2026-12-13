@@ -228,11 +228,19 @@ To run the same checks as [CI](.github/workflows/test.yml), use the .NET 11 SDK 
 On macOS or Linux, leave port `5094` free and run these commands from the repository root.
 
 ```sh
+artifacts=$(mktemp -d)
 version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)
-bash eng/build-release.sh "$version" "$(mktemp -d)"
+bash eng/build-release.sh "$version" "$artifacts"
+bash eng/test-tusd.sh --no-build --artifacts-path "$artifacts"
 ```
 
-The script builds the solution, starts a local test server, runs the transfer tests and verifies the locally built NuGet package. It does not publish the package.
+The first script builds the solution, runs the full test suite against a local tusdotnet server and verifies the locally built NuGet package without publishing it.
+
+The .NET test site also exposes `GET /files/{fileId}/sha256`. It reads the completed file from storage and returns its SHA-256 digest as 64 uppercase hexadecimal characters. The hash tests compare this value with a digest computed from the original bytes before upload. Incomplete uploads return HTTP 409 and unknown IDs return HTTP 404. This endpoint is specific to the test site.
+
+The second script runs the shared `TusInterop` tests against [tusd](https://github.com/tus/tusd), the Go reference server. The tests download completed uploads and compare the bytes with the original input, including after interruption and resume. These checks run in the tests only. The client does not automatically download uploaded files.
+
+To run the Go checks alone, use `bash eng/test-tusd.sh`. The script verifies a pinned tusd download with SHA-256, starts it on a temporary loopback port and removes its test files on exit. Set `TUSD_BIN` to an existing tusd executable to skip the download.
 
 With the .NET 10 SDK, you can still build the solution and run the .NET 6, 8 and 10 tests locally.
 
