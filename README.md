@@ -30,7 +30,7 @@ Download files with progress and cancellation. Resume an interrupted download us
 
 BirdMessenger 4.1.0 ships assemblies for `netstandard2.0`, `net5.0`, `net6.0`, `net7.0`, `net8.0` and `net10.0`. The transfer tests run on .NET 6, 8, 10 and 11. NuGet selects the `net10.0` assembly for .NET 11 applications.
 
-BirdMessenger 4.1.0 保留上述六个目标框架。使用 .NET 11 的项目可直接安装同一个 NuGet 包，NuGet 会自动选择 `net10.0` 程序集。完整验证步骤见[发布指南](docs/publishing.md#local-verification-and-ci)。
+BirdMessenger 4.1.0 保留上述六个目标框架。使用 .NET 11 的项目可直接安装同一个 NuGet 包，NuGet 会自动选择 `net10.0` 程序集。完整验证步骤见[本地验证](#local-verification)。
 
 ## Install
 
@@ -217,9 +217,24 @@ public static Uri TusEndpoint = new Uri("http://localhost:5094/files");
 
 ## Development
 
-Development is done on `master`. See [debugging the library](docs/nuget.md#debug-the-library) and the [release checklist](docs/publishing.md).
+Development is done on `master`. See [debugging the library](docs/nuget.md#debug-the-library) for debugger setup.
 
 Version 4.1.0 includes IntelliSense XML with the DLLs. The separate symbol package provides portable PDBs with embedded source and Source Link.
+
+### Local verification
+
+To run the same checks as [CI](.github/workflows/test.yml), use the .NET 11 SDK with the .NET 6, 8, 10 and 11 runtimes and the ASP.NET Core 10 runtime in the same installation. Check the active installation with `dotnet --version` and `dotnet --list-runtimes`.
+
+On macOS or Linux, leave port `5094` free and run these commands from the repository root.
+
+```sh
+version=$(dotnet msbuild src/BirdMessenger/BirdMessenger.csproj -nologo -getProperty:Version)
+bash eng/build-release.sh "$version" "$(mktemp -d)"
+```
+
+The script builds the solution, starts a local test server, runs the transfer tests and verifies the locally built NuGet package. It does not publish the package.
+
+With the .NET 10 SDK, you can still build the solution and run the .NET 6, 8 and 10 tests locally.
 
 ## Support and Sponsorship
 

@@ -2,7 +2,7 @@
   <Folder Name="/docs/">
     <File Path="docs\doc_eng.md" />
     <File Path="docs\doc_zh.md" />
-    <File Path="docs\READMEEN.md" />
+    <File Path="docs\nuget.md" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples\demo2\demo2.csproj" />
