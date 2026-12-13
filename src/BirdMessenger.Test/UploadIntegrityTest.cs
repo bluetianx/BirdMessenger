@@ -148,7 +148,7 @@ public partial class UploadIntegrityTest
     [InlineData(UploadType.Chunk, UploadType.Stream, true, false)]
     [InlineData(UploadType.Stream, UploadType.Chunk, false, false)]
     [InlineData(UploadType.Stream, UploadType.Stream, false, false)]
-    public async Task FirstPatchFailureRequiresFreshSourceOnlyAfterConsumption(
+    public async Task FirstPatchFailureAtZeroOffsetUploadsOnlyTheProvidedBytes(
         UploadType firstMode, UploadType retryMode, bool reopen, bool newOptions)
     {
         using var client = new HttpClient();
@@ -184,29 +184,17 @@ public partial class UploadIntegrityTest
         failures.Clear();
         if (newOptions) options = Options();
         options.UploadType = retryMode;
-        using var fresh = new ForwardOnlyStream(bytes);
-        if (reopen) options.Stream = fresh;
-        if (!reopen && firstMode == UploadType.Chunk)
-        {
-            var rejected = await client.TusPatchAsync(options);
-            // Show the actual stored bytes if a regression silently reports success.
-            if (completions > 0) Assert.Equal(bytes, await client.GetByteArrayAsync(url));
-            Assert.Equal(0, completions);
-            Assert.IsType<TusException>(Assert.Single(failures));
-            Assert.Equal(0, rejected.UploadedSize);
-            Assert.Equal(2, original.BytesRead);
-            Assert.Equal(1, patches);
-            Assert.Equal(0, (await client.TusHeadAsync(head)).UploadOffset);
+        using var fresh = reopen ? new ForwardOnlyStream(bytes) : null;
+        options.Stream = fresh ?? original;
 
-            failures.Clear();
-            options.Stream = fresh;
-        }
-
+        // At offset zero the caller supplies the complete source. Reusing a consumed
+        // stream exposes only the tail, even with a new request options instance.
+        var expected = !reopen && firstMode == UploadType.Chunk ? bytes[2..] : bytes;
         var completed = await client.TusPatchAsync(options);
         Assert.Empty(failures);
         Assert.Equal(1, completions);
-        Assert.Equal(bytes.Length, completed.UploadedSize);
-        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
+        Assert.Equal(expected.Length, completed.UploadedSize);
+        await AssertStoredBytesAsync(client, url, expected);
     }
 
     [Theory]

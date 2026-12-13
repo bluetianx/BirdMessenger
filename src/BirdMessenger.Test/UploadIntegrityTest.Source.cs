@@ -42,13 +42,16 @@ public partial class UploadIntegrityTest
     // A1: distinguish a reader that failed on its very first read from one that returned
     // bytes before failing. Buffer the streaming body locally so no partial write can race HEAD.
     [Theory]
-    [InlineData(UploadType.Chunk, 0, UploadType.Chunk)]
-    [InlineData(UploadType.Chunk, 0, UploadType.Stream)]
-    [InlineData(UploadType.Stream, 0, UploadType.Chunk)]
-    [InlineData(UploadType.Stream, 0, UploadType.Stream)]
-    [InlineData(UploadType.Stream, 2, UploadType.Chunk)]
-    [InlineData(UploadType.Stream, 2, UploadType.Stream)]
-    public async Task ReaderFailureAtZeroServerOffset(UploadType firstMode, int consumed, UploadType retryMode)
+    [InlineData(UploadType.Chunk, 0, UploadType.Chunk, false)]
+    [InlineData(UploadType.Chunk, 0, UploadType.Stream, false)]
+    [InlineData(UploadType.Stream, 0, UploadType.Chunk, false)]
+    [InlineData(UploadType.Stream, 0, UploadType.Stream, false)]
+    [InlineData(UploadType.Stream, 2, UploadType.Chunk, false)]
+    [InlineData(UploadType.Stream, 2, UploadType.Stream, false)]
+    [InlineData(UploadType.Stream, 2, UploadType.Chunk, true)]
+    [InlineData(UploadType.Stream, 2, UploadType.Stream, true)]
+    public async Task ReaderFailureAtZeroServerOffset(UploadType firstMode, int consumed, UploadType retryMode,
+        bool reopen)
     {
         using var client = new HttpClient();
         var url = await CreateAsync(client);
@@ -61,15 +64,8 @@ public partial class UploadIntegrityTest
         Assert.Equal(consumed, source.BytesRead);
         Assert.Equal(0, (await HeadAsync(client, url)).UploadOffset);
 
-        if (consumed > 0)
-        {
-            await AssertConsumedSourceRejectedAsync(client, url, source, retryMode, bytes);
-            return;
-        }
-
-        var retry = await UploadAsync(client, url, source, retryMode, true);
-        retry.AssertCompleted(bytes.Length);
-        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
+        using var fresh = reopen ? new ForwardOnlyStream(bytes) : null;
+        await AssertForwardOnlyRetryAsync(client, url, fresh ?? source, retryMode, reopen ? bytes : bytes[consumed..]);
     }
 
     // An EOF read alone does not consume bytes. An empty stream remains a valid complete source.

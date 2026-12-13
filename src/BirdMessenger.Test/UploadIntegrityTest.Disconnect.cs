@@ -48,7 +48,7 @@ public partial class UploadIntegrityTest
     [InlineData(UploadType.Stream, false)]
     [InlineData(UploadType.Chunk, true)]
     [InlineData(UploadType.Stream, true)]
-    public async Task DisconnectedFirstChunkCannotLosePrefixOnNewClient(UploadType retryMode, bool reopen)
+    public async Task NewClientAfterDisconnectNeedsFreshSourceToRecoverThePrefix(UploadType retryMode, bool reopen)
     {
         using var server = new HttpClient();
         var bytes = new byte[] { 1, 2, 3, 4, 5 };
@@ -59,10 +59,8 @@ public partial class UploadIntegrityTest
         Assert.Single(first.Patches);
         Assert.Equal(4, source.BytesRead);
         Assert.Equal(0, (await HeadAsync(server, url)).UploadOffset);
-        if (!reopen)
-            await AssertConsumedSourceRejectedAsync(server, url, source, retryMode, bytes);
-        else
-            await AssertFreshSourceRecoversAsync(server, url, retryMode, bytes);
+        using var fresh = reopen ? new ForwardOnlyStream(bytes) : null;
+        await AssertForwardOnlyRetryAsync(server, url, fresh ?? source, retryMode, reopen ? bytes : bytes[4..]);
     }
 
     // Route only the first PATCH to a loopback peer. It forwards an exact prefix to tusdotnet

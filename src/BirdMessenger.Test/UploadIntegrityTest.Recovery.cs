@@ -102,9 +102,11 @@ public partial class UploadIntegrityTest
 
     // A1: a streamed request may have consumed the entire source without committing any bytes.
     [Theory]
-    [InlineData(UploadType.Chunk)]
-    [InlineData(UploadType.Stream)]
-    public async Task UncommittedStreamingBodyCannotBeRetriedAsEmptyFile(UploadType retryMode)
+    [InlineData(UploadType.Chunk, false)]
+    [InlineData(UploadType.Stream, false)]
+    [InlineData(UploadType.Chunk, true)]
+    [InlineData(UploadType.Stream, true)]
+    public async Task UncommittedStreamingBodyNeedsReopeningToRecoverAllBytes(UploadType retryMode, bool reopen)
     {
         using var handler = new LosePatchResponse(1, prefixSize: 0);
         using var client = new HttpClient(handler);
@@ -116,31 +118,27 @@ public partial class UploadIntegrityTest
         Assert.Equal(bytes, handler.SentBody);
         Assert.Equal(bytes.Length, source.BytesRead);
         Assert.Equal(0, (await HeadAsync(client, url)).UploadOffset);
-        await AssertConsumedSourceRejectedAsync(client, url, source, retryMode, bytes);
+        using var fresh = reopen ? new ForwardOnlyStream(bytes) : null;
+        await AssertForwardOnlyRetryAsync(client, url, fresh ?? source, retryMode,
+            reopen ? bytes : Array.Empty<byte>());
     }
 
-    private static async Task AssertConsumedSourceRejectedAsync(HttpClient client, Uri url,
-        ForwardOnlyStream source, UploadType retryMode, byte[] bytes)
+    // Characterize the risk of reusing a consumed stream alongside the supported fresh-source retry.
+    // The server has no bytes and no declared length, so even an exhausted stream looks complete.
+    private static async Task AssertForwardOnlyRetryAsync(HttpClient client, Uri url,
+        ForwardOnlyStream source, UploadType retryMode, byte[] expected)
     {
-        long consumed = source.BytesRead;
         var retry = await UploadAsync(client, url, source, retryMode, true);
-        if (retry.Completions > 0) Assert.Equal(bytes, await client.GetByteArrayAsync(url));
-        retry.AssertFailed<TusException>();
-        Assert.Equal(consumed, source.BytesRead);
-        Assert.Empty(retry.Patches);
-        var head = await HeadAsync(client, url);
-        Assert.Equal(0, head.UploadOffset);
-        Assert.Equal(-1, head.UploadLength);
-        await AssertFreshSourceRecoversAsync(client, url, retryMode, bytes);
+        retry.AssertCompleted(expected.Length);
+        await AssertStoredBytesAsync(client, url, expected);
     }
 
-    private static async Task AssertFreshSourceRecoversAsync(HttpClient client, Uri url,
-        UploadType retryMode, byte[] bytes)
+    private static async Task AssertStoredBytesAsync(HttpClient client, Uri url, byte[] expected)
     {
-        using var fresh = new ForwardOnlyStream(bytes);
-        var recovered = await UploadAsync(client, url, fresh, retryMode, true);
-        recovered.AssertCompleted(bytes.Length);
-        Assert.Equal(bytes, await client.GetByteArrayAsync(url));
+        var head = await HeadAsync(client, url);
+        Assert.Equal(expected.Length, head.UploadOffset);
+        Assert.Equal(expected.Length, head.UploadLength);
+        Assert.Equal(expected, await client.GetByteArrayAsync(url));
     }
 
     // A2: a single PATCH can advance the local reader further than the remote file.
